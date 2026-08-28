@@ -342,6 +342,34 @@ def test_updated_hybrid_honors_and_never_rewinds(tmp_path):
         > "2026-08-01 00:00:00"
 
 
+def test_import_wires_updated_and_links(tmp_path):
+    home, _ = _setup(tmp_path)
+    td = tmp_path / "tree"
+    (td / "concepts").mkdir(parents=True)
+    (td / "concepts" / "hub.md").write_text(
+        "---\nupdated: 2026-01-01 10:00:00\nlinks:\n  - projects/related\n---\n"
+        "\nsee [[concepts/inline]] too\n", encoding="utf-8")
+    out = json.loads(_cli(["import", str(td), "--json"], home).stdout)
+    assert out["imported"] == 1 and "invalid_links" not in out
+    assert json.loads(_cli(["get", "concepts/hub", "--json"], home).stdout)["updated"] \
+        == "2026-01-01 10:00:00"
+    gr = json.loads(_cli(["graph", "concepts/hub", "--json"], home).stdout)
+    via = {o["dst_slug"]: o["via"] for o in gr["outgoing"]}
+    assert via["projects/related"] == ["frontmatter"]
+    assert via["concepts/inline"] == ["body"]
+
+
+def test_graph_missing_slug_returns_exists_false(tmp_path):
+    home, _ = _setup(tmp_path)
+    r = _cli(["graph", "concepts/never-created", "--json"], home)
+    assert r.returncode == 0
+    d = json.loads(r.stdout)
+    assert d["exists"] is False and d["outgoing"] == [] and d["incoming"] == []
+    # malformed slug -> user error, exit 1
+    r2 = _cli(["graph", "Bad Slug", "--json"], home)
+    assert r2.returncode == 1
+
+
 # ------------------------------------------------------------------ frontmatter surfacing (report-only)
 
 def test_put_surfaces_dropped_frontmatter_keys(tmp_path):

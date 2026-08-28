@@ -565,11 +565,17 @@ def graph(
 ):
     """Page's position in the link graph: outgoing (every link it emits, body +
     frontmatter sources merged, via-labeled) + incoming (backlinks). One-hop
-    neighborhood only — no traversal in v1."""
+    neighborhood only — no traversal in v1. A valid-but-missing slug returns
+    `exists: false` (exit 0); a malformed slug is a user error (exit 1)."""
+    try:
+        pages.validate_slug(slug)
+    except pages.SlugError as e:
+        raise UsageError(str(e))
     with _store() as conn:
         row = pages.get_page(conn, slug, include_deleted=True)
     if row is None:
-        raise UsageError(f"page not found: {slug}")
+        emit({"slug": slug, "exists": False, "outgoing": [], "incoming": []}, as_json)
+        return
     with _store() as conn:
         outgoing = pages.outgoing_links(conn, row["id"])
         incoming = pages.incoming_links(conn, slug)
@@ -817,7 +823,7 @@ def _specs() -> dict:
                               "warnings": "[{leg, error}] (only when non-empty; report-only)"},
                    "exit_codes": codes, "status": "implemented", "rootless": False},
         "graph": {"args": ["<slug>", "--json"],
-                  "output": {"slug": "str", "exists": True,
+                  "output": {"slug": "str", "exists": "bool",
                              "outgoing": [{"dst_slug": "str", "kind": "'wikilink'",
                                            "via": ["body", "frontmatter"]}],
                              "incoming": [{"src_slug": "str"}]},
