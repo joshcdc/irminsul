@@ -91,7 +91,7 @@ def hybrid_search(conn, embedder, query, limit: int = 5, rrf_k: int = 60,
                     " WHERE p.deleted_at IS NULL", (json.dumps(qvec), candidate_n))
             ]
         except Exception as e:
-            warnings.append({"leg": "vec", "error": f"{type(e).__name__}: {e}"})
+            warnings.append({"leg": "vector", "error": f"{type(e).__name__}: {e}"})
             vec_hits = []
 
     if not fts_hits and not vec_hits:

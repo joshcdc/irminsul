@@ -16,7 +16,7 @@ import sqlite3
 from pathlib import Path
 from typing import Optional, Tuple
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 EMBED_MODEL = "voyage-4-large"  # provider switch 2026-08-25 (ZeroEntropy sunset 09-04)
 
 # Incremental migrations: {target_version: SQL delta}. Applied when a store
@@ -43,6 +43,19 @@ CREATE TRIGGER IF NOT EXISTS chunks_au AFTER UPDATE ON chunks BEGIN
 END;
 -- Backfill FTS for chunks written before the triggers existed (v1 stores).
 INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild');
+""",
+    3: """
+-- v2 -> v3: links become page-granular RELATIONSHIP edges (Phase 3, 2026-08-28).
+-- DROP+CREATE is lossless: the table was empty (armor shipped while empty).
+-- Does NOT touch vec0 -> NO re-embed event.
+DROP TABLE links;
+CREATE TABLE links (
+  src_page_id integer not null,
+  dst_slug text not null,
+  kind text not null default 'wikilink',
+  via text not null default 'body',
+  primary key (src_page_id, dst_slug, kind)
+);
 """,
 }
 

@@ -52,15 +52,18 @@ def test_migrate_v1_to_v2_preserves_data_and_lives_fts(tmp_path):
     conn.commit()
 
     v = db.migrate(conn)
-    assert v == 2
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert v == 3
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
 
     # vec0 recreated at 1024
     sql = conn.execute(
         "SELECT sql FROM sqlite_master WHERE name = 'chunk_embeddings'").fetchone()[0]
     assert "float[1024]" in sql and "float[1280]" not in sql
 
-    # FTS backfilled by the migration's 'rebuild' + triggers keep it live
+    # v3 delta rebuilt links page-granular (lossless — it was empty)
+    lsql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'links'").fetchone()[0]
+    assert "src_page_id" in lsql and "src_chunk_id" not in lsql
+
     fts = conn.execute("SELECT count(*) FROM chunks_fts_docsize").fetchone()[0]
     assert fts == conn.execute("SELECT count(*) FROM chunks").fetchone()[0] == 1
     hits = conn.execute(
@@ -69,7 +72,7 @@ def test_migrate_v1_to_v2_preserves_data_and_lives_fts(tmp_path):
 
     # meta stamped to the new model
     meta = {r["k"]: r["v"] for r in conn.execute("SELECT k, v FROM meta")}
-    assert meta["schema_version"] == "2" and meta["embed_model"] == "voyage-4-large"
+    assert meta["schema_version"] == "3" and meta["embed_model"] == "voyage-4-large"
     conn.close()
 
 
@@ -186,14 +189,14 @@ def test_migrate_command_upgrades_and_idempotent(tmp_path):
     r = _cli(["migrate", "--json"], home)
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout)
-    assert out["from"] == 1 and out["to"] == 2 and out["upgraded"] is True
+    assert out["from"] == 1 and out["to"] == 3 and out["upgraded"] is True
     # idempotent: no-op on an already-current store
     r2 = _cli(["migrate", "--json"], home)
     assert r2.returncode == 0, r2.stderr
     out2 = json.loads(r2.stdout)
-    assert out2["from"] == 2 and out2["to"] == 2 and out2["upgraded"] is False
+    assert out2["from"] == 3 and out2["to"] == 3 and out2["upgraded"] is False
     conn = db.connect(dbp)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
     conn.close()
 
 
@@ -214,7 +217,7 @@ def test_doctor_reports_stale_then_fix_heals(tmp_path):
     assert r2.returncode == 0, r2.stderr
     out2 = json.loads(r2.stdout)
     assert out2["ok"] is True and out2["migrated"] is True
-    assert out2["checks"]["schema_version"] == 2 and out2["checks"]["schema_ok"] is True
+    assert out2["checks"]["schema_version"] == 3 and out2["checks"]["schema_ok"] is True
     assert "remedy" not in out2
     # second --fix is a no-op
     r3 = _cli(["doctor", "--fix", "--json"], home)
@@ -308,7 +311,7 @@ def test_search_reports_provider_failure_as_warning(tmp_path):
     out = json.loads(_cli(["search", "needle haystack", "--k", "3", "--json"], home, extra_env=env).stdout)
     assert out["ok"] is True and out["count"] >= 1          # still works
     assert out["leg"] == "keyword"                           # degraded, reported
-    assert any(w["leg"] == "embed" for w in out["warnings"])  # displayed, not fixed
+    assert any(w["leg"] == "vector" for w in out["warnings"])  # displayed, not fixed
     assert any("VOYAGE_API_KEY" in w["error"] for w in out["warnings"])
 
 

@@ -10,7 +10,18 @@ from . import pages
 # Keys upsert_page actually consumes from frontmatter. Anything else the parser
 # collects is REPORT-ONLY (surfaced in put/import output, never stored) — the
 # schema has no drawers for foreign metadata and we don't pretend otherwise.
-FRONTMATTER_KEYS = {"type", "title", "created", "tags"}
+# `updated` (hybrid never-rewind) + `links` (frontmatter link source) joined the
+# consumed set in Phase 3 (2026-08-28).
+FRONTMATTER_KEYS = {"type", "title", "created", "updated", "tags", "links"}
+
+
+def coerce_list(v):
+    """Frontmatter values may parse as a str (single item) or list; normalize."""
+    if not v:
+        return []
+    if isinstance(v, str):
+        return [v]
+    return list(v)
 
 
 def parse_frontmatter(text: str):
@@ -87,6 +98,7 @@ def import_dir(conn, root, allowed=None, dry_run: bool = False) -> dict:
     imported = 0
     errors = []
     dropped = []
+    invalid = []
     for p in files:
         rel = p.relative_to(root)
         try:
@@ -103,16 +115,24 @@ def import_dir(conn, root, allowed=None, dry_run: bool = False) -> dict:
         dkeys = sorted(set(meta) - FRONTMATTER_KEYS)
         if dkeys:
             dropped.append({"file": rel.as_posix(), "keys": dkeys})
+        lr = {}
         pages.upsert_page(conn, slug, body, commit=False,
                           type=meta.get("type", "note"),
                           title=meta.get("title"),
                           created=meta.get("created"),
-                          tags=meta.get("tags") or [])
+                          updated=meta.get("updated"),
+                          tags=meta.get("tags") or [],
+                          links=coerce_list(meta.get("links")),
+                          report=lr)
+        if lr.get("invalid_links"):
+            invalid.append({"file": rel.as_posix(), "targets": lr["invalid_links"]})
         imported += 1
     conn.commit()  # one atomic transaction for the whole batch
     res = {"imported": imported, "skipped": len(errors), "errors": errors}
     if dropped:
         res["dropped"] = dropped  # report-only: keys parsed but not consumed
+    if invalid:
+        res["invalid_links"] = invalid  # report-only: link targets rejected
     return res
 
 

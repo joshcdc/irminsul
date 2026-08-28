@@ -1,4 +1,4 @@
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;
 
 -- pages: slug-keyed identity, mirrors gbrain page model
 create table pages (
@@ -36,8 +36,19 @@ create virtual table chunk_embeddings using vec0(
   embedding float[1024]
 );
 
--- wikilink graph
-create table links (src_chunk_id integer, dst_slug text, kind text default 'wikilink');
+-- link graph: page-granular RELATIONSHIP edges (v3, Phase 3).
+-- One row per (src_page, dst_slug); body [[wikilinks]] + frontmatter `links:`
+-- both feed this with a `via` marker; the PK is the dedupe/merge mechanism.
+-- No chunk anchoring: every put replaces ALL of the page's edges (src_page_id
+-- sweep); hard-delete sweeps src_page_id OR dst_slug; soft-delete keeps edges
+-- (restore-safe). Dangling targets are stored raw (doctor reports the count).
+create table links (
+  src_page_id integer not null,
+  dst_slug text not null,
+  kind text not null default 'wikilink',
+  via text not null default 'body',
+  primary key (src_page_id, dst_slug, kind)
+);
 
 -- tags
 create table tags (page_id integer references pages(id), tag text);

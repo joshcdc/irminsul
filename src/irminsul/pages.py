@@ -47,6 +47,85 @@ def check_namespace(slug: str, allowed) -> str:
     return slug
 
 
+WIKILINK_RE = re.compile(r"\[\[([^\]\|\n]+)\]\]")
+
+
+def extract_wikilinks(text: str) -> list:
+    """Inline [[target]] mentions in a body. Page-level scan — chunk-splitting
+    can no longer break an edge because granularity is the page (Phase 3)."""
+    if not text:
+        return []
+    return [m.group(1).strip() for m in WIKILINK_RE.finditer(text) if m.group(1).strip()]
+
+
+def normalize_link_target(target: str):
+    """Slug-candidate for a link target; None when empty/invalid. Lowercased +
+    trimmed, but never namespace-checked here (targets may legitimately point
+    anywhere)."""
+    t = (target or "").strip().lower().strip("/")
+    if not t:
+        return None
+    try:
+        return validate_slug(t)
+    except SlugError:
+        return None
+
+
+def replace_links(conn, page_id, body_targets, declared_targets, report=None) -> int:
+    """Derive a page's edges from body [[wikilinks]] + frontmatter `links:`.
+
+    Deletes ALL existing edges for the page (re-put armor), then inserts one
+    row per (page, dst) relationship with a `via` marker. Invalid targets are
+    reported via `report['invalid_links']` (report-only) and never stored.
+    """
+    conn.execute("DELETE FROM links WHERE src_page_id = ?", (page_id,))
+    via_map: dict = {}
+    invalid = []
+
+    def feed(targets, source):
+        for t in targets or ():
+            t = (t or "").strip()
+            slug = normalize_link_target(t)
+            if slug is None:
+                invalid.append(t or "")
+                continue
+            via_map.setdefault(slug, set()).add(source)
+
+    feed(body_targets, "body")
+    feed(declared_targets, "frontmatter")
+    n = 0
+    for dst, via in via_map.items():
+        v = ",".join(sorted(via))  # 'body' | 'frontmatter' | 'body,frontmatter'
+        conn.execute(
+            "INSERT INTO links(src_page_id, dst_slug, kind, via)"
+            " VALUES (?, ?, 'wikilink', ?)",
+            (page_id, dst, v))
+        n += 1
+    if report is not None and invalid:
+        report["invalid_links"] = invalid
+    return n
+
+
+def outgoing_links(conn, page_id) -> list:
+    return conn.execute(
+        "SELECT dst_slug, kind, via FROM links WHERE src_page_id = ? ORDER BY dst_slug",
+        (page_id,)).fetchall()
+
+
+def incoming_links(conn, slug) -> list:
+    return conn.execute(
+        "SELECT DISTINCT p.slug AS src_slug FROM links l"
+        " JOIN pages p ON p.id = l.src_page_id"
+        " WHERE l.dst_slug = ? AND p.deleted_at IS NULL ORDER BY p.slug", (slug,)).fetchall()
+
+
+def dangling_links(conn) -> int:
+    """Edges whose dst_slug has no page at all (stored-raw policy; informational)."""
+    return conn.execute(
+        "SELECT count(*) FROM links l LEFT JOIN pages p ON p.slug = l.dst_slug"
+        " WHERE p.id IS NULL").fetchone()[0]
+
+
 def _now() -> str:
     # UTC, same format as SQLite datetime('now') for string comparisons.
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
@@ -60,30 +139,41 @@ def get_page(conn, slug, include_deleted: bool = False):
 
 
 def upsert_page(conn, slug, content_md, *, type="note", title=None, created=None,
-                tags=None, chunk_size: int = 600, chunk_overlap: int = 60,
-                commit: bool = True) -> int:
-    """Write/overwrite a page by slug; re-chunk; revive if soft-deleted."""
+                updated=None, tags=None, links=None, chunk_size: int = 600,
+                chunk_overlap: int = 60, report=None, commit: bool = True) -> int:
+    """Write/overwrite a page by slug; re-chunk; revive if soft-deleted.
+
+    `updated`: hybrid (Phase 3) — when provided it is honored with a
+    never-rewind guard (`max(existing, incoming)`); when absent (stdin puts)
+    it stamps `now`.
+    `links`: frontmatter `links:` targets (list); body [[wikilinks]] are
+    extracted from content_md automatically. `report`: dict that receives
+    `invalid_links` (report-only) when link targets fail slug validation.
+    """
     slug = validate_slug(slug)
     now = _now()
     row = get_page(conn, slug, include_deleted=True)
     if row is None:
         created = created or now
+        eff_updated = updated or now
         cur = conn.execute(
             "INSERT INTO pages(slug, type, title, created, updated, content_md)"
             " VALUES (?, ?, ?, ?, ?, ?)",
-            (slug, type or "note", title, created, now, content_md),
+            (slug, type or "note", title, created, eff_updated, content_md),
         )
         page_id = cur.lastrowid
     else:
         page_id = row["id"]
         keep_created = row["created"] or created or now
+        eff_updated = now if updated is None else max(row["updated"], updated)
         conn.execute(
             "UPDATE pages SET type = ?, title = ?, created = ?, updated = ?,"
             " deleted_at = NULL, content_md = ? WHERE id = ?",
-            (type or "note", title, keep_created, now, content_md, page_id),
+            (type or "note", title, keep_created, eff_updated, content_md, page_id),
         )
     _replace_chunks(conn, page_id, content_md, chunk_size, chunk_overlap)
     _replace_tags(conn, page_id, tags or [])
+    replace_links(conn, page_id, extract_wikilinks(content_md), links, report=report)
     if commit:
         conn.commit()
     return page_id
@@ -105,10 +195,8 @@ def _delete_chunks(conn, page_id) -> None:
     marks = ",".join("?" * len(ids))
     # vec0 has no UPDATE; stale recompute is delete+insert (Phase 2).
     conn.execute(f"DELETE FROM chunk_embeddings WHERE chunk_id IN ({marks})", ids)
-    # links edges are derived from content (src chunk → dst slug) — re-chunk
-    # mints fresh chunk ids, so old src_chunk_id edges would orphan. Clean them
-    # with the chunks they referenced (Phase 3 writer expects this to already hold).
-    conn.execute(f"DELETE FROM links WHERE src_chunk_id IN ({marks})", ids)
+    # Link edges are page-granular now (Phase 3) — re-put armor lives in
+    # replace_links (DELETE WHERE src_page_id = page), not here.
     # chunks_fts is kept in sync by the v2 triggers (chunks_ad handles DELETE) —
     # no direct FTS writes needed here.
     conn.execute(f"DELETE FROM chunks WHERE id IN ({marks})", ids)
@@ -176,11 +264,10 @@ def _hard_delete(conn, page_id) -> None:
         # FTS stays in sync via the chunks_ad trigger.
         conn.execute(f"DELETE FROM chunks WHERE id IN ({marks})", ids)
     conn.execute("DELETE FROM tags WHERE page_id = ?", (page_id,))
-    # outgoing edges (chunks of this page) — re-put armor covers the same on _delete_chunks
-    conn.execute("DELETE FROM links WHERE src_chunk_id IN"
-                 " (SELECT id FROM chunks WHERE page_id = ?)", (page_id,))
-    # incoming edges (other chunks linking TO this page's slug) — a dead target
-    # must not leave dangling dst-side rows. Slug read before the page row dies.
+    # Page-granular edge armor (Phase 3): a dead page must not leave edges behind
+    # on EITHER side — outgoing (as source) and incoming (as target). Slug is
+    # read before the page row dies.
+    conn.execute("DELETE FROM links WHERE src_page_id = ?", (page_id,))
     slug = conn.execute("SELECT slug FROM pages WHERE id = ?", (page_id,)).fetchone()
     if slug:
         conn.execute("DELETE FROM links WHERE dst_slug = ?", (slug["slug"],))

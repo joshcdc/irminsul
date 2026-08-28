@@ -238,45 +238,108 @@ def test_backup_recover(tmp_path):
     assert len(snaps) <= 2
 
 
-# ------------------------------------------------------------------ integration: links cleanup on re-put (Phase 3 armor)
+# ------------------------------------------------------------------ Phase 3: link writer + page-granular armor
 
-def test_reput_cleans_orphaned_link_edges(tmp_path):
-    """links edges are keyed by src_chunk_id; re-chunk mints fresh ids, so old
-    edges must be deleted with the chunks they referenced. No writer populates
-    links yet (Phase 3) — this is armor so the writer can land without orphaning."""
-    store = tmp_path / "links.db"
-    conn = db.connect(store)
-    assert db.load_vec(conn)
-    db.migrate(conn)
-    pid = pages.upsert_page(conn, "projects/net", "body about the network", tags=[])
-    cid = conn.execute("SELECT id FROM chunks WHERE page_id = ?", (pid,)).fetchone()["id"]
-    conn.execute("INSERT INTO links(src_chunk_id, dst_slug) VALUES (?, 'concepts/foo')", (cid,))
-    conn.commit()
-    assert conn.execute("SELECT count(*) FROM links").fetchone()[0] == 1
-    # re-put -> old chunk deleted -> its edge must go with it
-    pages.upsert_page(conn, "projects/net", "edited body entirely different", tags=[])
-    assert conn.execute("SELECT count(*) FROM links").fetchone()[0] == 0
-    conn.close()
+def test_put_writes_edges_body_and_frontmatter_merge(tmp_path):
+    home, _ = _setup(tmp_path)
+    fm = ("---\ntype: note\nlinks:\n  - concepts/declared\n  - concepts/both\n---\n\n"
+          "Body mentions [[concepts/both]] and [[concepts/inline]].\n")
+    r = _cli(["put", "projects/a", "--json"], home, input=fm)
+    assert r.returncode == 0, r.stderr
+    assert "invalid_links" not in json.loads(r.stdout)
+    g = json.loads(_cli(["graph", "projects/a", "--json"], home).stdout)
+    out = {o["dst_slug"]: o for o in g["outgoing"]}
+    assert out["concepts/inline"]["via"] == ["body"]
+    assert out["concepts/declared"]["via"] == ["frontmatter"]
+    assert out["concepts/both"]["via"] == ["body", "frontmatter"]  # one row, merged
 
 
-def test_hard_delete_cleans_incoming_link_edges(tmp_path):
-    """dst-side armor: hard-deleting a page must also drop edges whose
-    dst_slug points at it (incoming links), not just its own outgoing ones."""
-    store = tmp_path / "links2.db"
-    conn = db.connect(store)
-    assert db.load_vec(conn)
-    db.migrate(conn)
-    a_id = pages.upsert_page(conn, "projects/a", "links to b", tags=[])
-    pages.upsert_page(conn, "concepts/b", "the target", tags=[])
-    a_chunk = conn.execute("SELECT id FROM chunks WHERE page_id = ?", (a_id,)).fetchone()["id"]
-    conn.execute("INSERT INTO links(src_chunk_id, dst_slug) VALUES (?, 'concepts/b')", (a_chunk,))
-    conn.commit()
-    assert conn.execute("SELECT count(*) FROM links").fetchone()[0] == 1
-    # hard-delete the TARGET (soft delete + prune at cutoff) -> incoming edge must go
-    pages.soft_delete(conn, "concepts/b")
-    pages.prune(conn, 0)
-    assert conn.execute("SELECT count(*) FROM links").fetchone()[0] == 0
-    conn.close()
+def test_declared_only_link_survives(tmp_path):
+    """frontmatter links are NOT derived from body [[...]] — a declared-only
+    relationship must survive even when prose never mentions the target."""
+    home, _ = _setup(tmp_path)
+    fm = "---\ntype: hub\nlinks:\n  - concepts/never-inline\n---\n\nonly prose here\n"
+    _cli(["put", "projects/hub", "--json"], home, input=fm)
+    g = json.loads(_cli(["graph", "projects/hub", "--json"], home).stdout)
+    assert any(o["dst_slug"] == "concepts/never-inline" for o in g["outgoing"])
+
+
+def test_reput_replaces_all_page_edges(tmp_path):
+    home, _ = _setup(tmp_path)
+    _cli(["put", "projects/net", "--json"], home, input="See [[concepts/foo]].\n")
+    _cli(["put", "projects/net", "--json"], home, input="Edited, now links [[concepts/bar]].\n")
+    g = json.loads(_cli(["graph", "projects/net", "--json"], home).stdout)
+    dsts = {o["dst_slug"] for o in g["outgoing"]}
+    assert "concepts/foo" not in dsts and "concepts/bar" in dsts
+
+
+def test_hard_delete_cleans_incoming_and_outgoing(tmp_path):
+    home, _ = _setup(tmp_path)
+    _cli(["put", "projects/a", "--json"], home, input="points to [[concepts/target]]\n")
+    _cli(["put", "concepts/target", "--json"], home, input="target body\n")
+    _cli(["delete", "concepts/target", "--json"], home)
+    _cli(["prune", "--older-than", "0", "--json"], home)
+    g = json.loads(_cli(["graph", "projects/a", "--json"], home).stdout)
+    assert all(o["dst_slug"] != "concepts/target" for o in g["outgoing"])
+
+
+def test_soft_delete_restore_keeps_edges(tmp_path):
+    home, _ = _setup(tmp_path)
+    _cli(["put", "projects/a", "--json"], home, input="links to [[concepts/t]]\n")
+    _cli(["put", "concepts/t", "--json"], home, input="t body\n")
+    _cli(["delete", "concepts/t", "--json"], home)
+    # soft delete cleans NOTHING — edges must survive so restore stays valid
+    g = json.loads(_cli(["graph", "projects/a", "--json"], home).stdout)
+    assert any(o["dst_slug"] == "concepts/t" for o in g["outgoing"])
+    _cli(["restore", "concepts/t", "--json"], home)
+    g2 = json.loads(_cli(["graph", "concepts/t", "--json"], home).stdout)
+    assert [i["src_slug"] for i in g2["incoming"]] == ["projects/a"]
+
+
+def test_dangling_links_stored_raw_and_doctor_counts(tmp_path):
+    home, _ = _setup(tmp_path)
+    _cli(["put", "projects/b", "--json"], home, input="points at [[concepts/missing]]\n")
+    g = json.loads(_cli(["graph", "projects/b", "--json"], home).stdout)
+    assert any(o["dst_slug"] == "concepts/missing" for o in g["outgoing"])
+    d = json.loads(_cli(["doctor", "--json"], home).stdout)
+    assert d["ok"] is True  # dangling is informational, not structural
+    assert d["checks"]["dangling_links"] == 1
+
+
+def test_invalid_link_targets_reported_not_stored(tmp_path):
+    home, _ = _setup(tmp_path)
+    fm = ("---\ntype: note\nlinks:\n  - bad space\n  - ../evil\n---\n\n"
+          "see [[another bad target]] and [[good/one]].\n")
+    r = _cli(["put", "projects/c", "--json"], home, input=fm)
+    assert r.returncode == 0, r.stderr
+    d = json.loads(r.stdout)
+    assert set(d["invalid_links"]) == {"bad space", "../evil", "another bad target"}
+    g = json.loads(_cli(["graph", "projects/c", "--json"], home).stdout)
+    assert [o["dst_slug"] for o in g["outgoing"]] == ["good/one"]  # only valid stored
+
+
+# ------------------------------------------------------------------ Phase 3: updated hybrid
+
+def test_updated_hybrid_honors_and_never_rewinds(tmp_path):
+    home, _ = _setup(tmp_path)
+    _cli(["put", "projects/u", "--json"], home,
+         input="---\nupdated: 2026-01-01 10:00:00\n---\n\nbody one\n")
+    assert json.loads(_cli(["get", "projects/u", "--json"], home).stdout)["updated"] \
+        == "2026-01-01 10:00:00"
+    # older re-put must NOT rewind the stored updated
+    _cli(["put", "projects/u", "--json"], home,
+         input="---\nupdated: 2025-06-01 00:00:00\n---\n\nbody two\n")
+    assert json.loads(_cli(["get", "projects/u", "--json"], home).stdout)["updated"] \
+        == "2026-01-01 10:00:00"
+    # newer incoming moves it up
+    _cli(["put", "projects/u", "--json"], home,
+         input="---\nupdated: 2026-08-01 00:00:00\n---\n\nbody three\n")
+    assert json.loads(_cli(["get", "projects/u", "--json"], home).stdout)["updated"] \
+        == "2026-08-01 00:00:00"
+    # no frontmatter -> stamped now (fresh, past every explicit value)
+    _cli(["put", "projects/u", "--json"], home, input="plain stdin body\n")
+    assert json.loads(_cli(["get", "projects/u", "--json"], home).stdout)["updated"] \
+        > "2026-08-01 00:00:00"
 
 
 # ------------------------------------------------------------------ frontmatter surfacing (report-only)

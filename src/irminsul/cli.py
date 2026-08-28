@@ -223,6 +223,10 @@ def doctor(
             # Readiness counts exclude soft-deleted pages — an agent shouldn't
             # be nudged to embed/search content the owner deleted.
             checks["stale_fts"] = _fts_stale_count(conn)
+            # Phase 3: edge-graph sanity — dangling = dst_slug with no page at
+            # all (stored-raw policy). Informational, like the stale counts.
+            if _table_exists(conn, "links"):
+                checks["dangling_links"] = pages.dangling_links(conn)
             conn.close()
         except sqlite3.Error as e:
             checks["open_error"] = str(e)
@@ -324,7 +328,7 @@ def search(
         emb = _make_embedder()
     except Exception as e:
         emb = None  # embedding unavailable -> keyword-only (vector leg skipped)
-        warnings.append({"leg": "embed", "error": f"{type(e).__name__}: {e}"})
+        warnings.append({"leg": "vector", "error": f"{type(e).__name__}: {e}"})
     with _store() as conn:
         res = kbsearch.hybrid_search(
             conn, emb, query, limit=limit,
@@ -366,15 +370,20 @@ def put(
 
     with _store() as conn:
         existed = pages.get_page(conn, slug, include_deleted=True) is not None
+        report = {}
         page_id = pages.upsert_page(
             conn, slug, body,
             type=meta.get("type", "note"),
             title=meta.get("title"),
             created=meta.get("created"),
+            updated=meta.get("updated"),
             tags=meta.get("tags") or [],
+            links=kbio.coerce_list(meta.get("links")),
+            report=report,
             chunk_size=int(cfg.resolve("chunk.size")),
             chunk_overlap=int(cfg.resolve("chunk.overlap")),
         )
+        invalid_links = report.get("invalid_links", [])
         row = pages.get_page(conn, slug, include_deleted=True)
         n_chunks = conn.execute("SELECT count(*) FROM chunks WHERE page_id = ?", (page_id,)).fetchone()[0]
         embedded = 0
@@ -397,6 +406,8 @@ def put(
         out["no_embed"] = True
     if embed_error:
         out["embed_error"] = embed_error
+    if invalid_links:
+        out["invalid_links"] = invalid_links  # report-only: link targets rejected
     dropped = sorted(set(meta) - kbio.FRONTMATTER_KEYS)
     if dropped:
         out["dropped_keys"] = dropped  # report-only, never stored
@@ -543,6 +554,32 @@ def export(
     with _store() as conn:
         res = kbio.export_dir(conn, dir)
     emit({"ok": True, **res}, as_json)
+
+
+# ---------------------------------------------------------------- command: graph
+
+@app.command()
+def graph(
+    slug: str = typer.Argument(...),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Page's position in the link graph: outgoing (every link it emits, body +
+    frontmatter sources merged, via-labeled) + incoming (backlinks). One-hop
+    neighborhood only — no traversal in v1."""
+    with _store() as conn:
+        row = pages.get_page(conn, slug, include_deleted=True)
+    if row is None:
+        raise UsageError(f"page not found: {slug}")
+    with _store() as conn:
+        outgoing = pages.outgoing_links(conn, row["id"])
+        incoming = pages.incoming_links(conn, slug)
+    emit({
+        "slug": slug, "exists": True,
+        "outgoing": [{"dst_slug": r["dst_slug"], "kind": r["kind"],
+                      "via": r["via"].split(",") if r["via"] else []}
+                     for r in outgoing],
+        "incoming": [{"src_slug": r["src_slug"]} for r in incoming],
+    }, as_json)
 
 
 # ---------------------------------------------------------------- command: help/schema
@@ -706,7 +743,8 @@ def _specs() -> dict:
                                                        "schema_version": "int", "schema_ok": "bool",
                                                        "fts5": "bool", "vec0_table": "bool",
                                                        "dup_slugs": "int", "stale_embeds": "int",
-                                                       "stale_fts": "int"},
+                                                       "stale_fts": "int",
+                                                       "dangling_links": "int (edge graph; informational)"},
                               "migrated": "bool (--fix only)", "remedy": "str (when schema stale)"},
                    "exit_codes": codes, "status": "implemented", "rootless": False},
         "migrate": {"args": ["--json"],
@@ -719,7 +757,8 @@ def _specs() -> dict:
                            "created": "str", "updated": "str",
                            "no_embed": "bool (when --no-embed)",
                            "embed_error": "str (best-effort failure only)",
-                           "dropped_keys": "[str] (only when non-empty; report-only)"},
+                           "dropped_keys": "[str] (only when non-empty; report-only)",
+                           "invalid_links": "[str] (only when non-empty; report-only)"},
                 "exit_codes": codes, "status": "implemented", "rootless": False},
         "get": {"args": ["<slug>", "--json"],
                 "output": {"slug": "str", "type": "str", "title": "str", "created": "str",
@@ -751,7 +790,8 @@ def _specs() -> dict:
         "import": {"args": ["<dir>", "--dry-run", "--json"],
                    "output": {"ok": True, "dry_run": "bool", "imported": "int",
                               "skipped": "int", "errors": [{"file", "error"}],
-                              "dropped": "[{file, keys}] (only when non-empty; report-only)"},
+                              "dropped": "[{file, keys}] (only when non-empty; report-only)",
+                              "invalid_links": "[{file, targets}] (only when non-empty; report-only)"},
                    "exit_codes": codes, "status": "implemented", "rootless": False},
         "export": {"args": ["--dir PATH (required)", "--json"],
                    "output": {"ok": True, "exported": "int", "dir": "str"},
@@ -776,7 +816,12 @@ def _specs() -> dict:
                                            "type": "str", "score": "float", "excerpt": "str"}],
                               "warnings": "[{leg, error}] (only when non-empty; report-only)"},
                    "exit_codes": codes, "status": "implemented", "rootless": False},
-        "graph": {"args": ["<slug>", "--depth N"], "status": "planned (Phase 3)", "rootless": False},
+        "graph": {"args": ["<slug>", "--json"],
+                  "output": {"slug": "str", "exists": True,
+                             "outgoing": [{"dst_slug": "str", "kind": "'wikilink'",
+                                           "via": ["body", "frontmatter"]}],
+                             "incoming": [{"src_slug": "str"}]},
+                  "exit_codes": codes, "status": "implemented", "rootless": False},
         "rag": {"args": ["<question>", "--k N", "--json"], "status": "planned (post-v1 Phase 4)",
                 "rootless": False},
     }
