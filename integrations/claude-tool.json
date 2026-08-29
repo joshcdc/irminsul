@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json.schemastore.org/tool",
+  "name": "irminsul",
+  "description": "irminsul — local-first agent knowledge base (irminsul-io v1). Invoke via subprocess `irminsul <cmd> [args] --json`. stdout = pure JSON, errors → stderr, exit 0 ok / 1 user error / 2 infra. No in-process API; env-only secrets; content-free errors.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "string",
+        "enum": ["search", "get", "list", "put", "delete", "restore", "graph", "doctor", "embed", "import", "export", "stats", "config", "backup"],
+        "description": "irminsul subcommand (see help/schema for full spec + JSON shapes)."
+      },
+      "args": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "Positional + flag args as the CLI accepts them; always append --json for parseable output."
+      }
+    },
+    "required": ["command"]
+  }
+}

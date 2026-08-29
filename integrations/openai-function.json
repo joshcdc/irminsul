@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "contract": "irminsul-io",
+  "contract_version": "v1",
+  "description": "irminsul — local-first agent knowledge base. Invoke via subprocess `irminsul <cmd> [args] --json`. stdout = pure JSON; errors → stderr; exit 0 ok / 1 user error / 2 infra. Safe for LLM agents: no in-process API, no secret/key surface (env-only), content-free errors.",
+  "functions": [
+    {
+      "type": "function",
+      "function": {
+        "name": "irminsul_search",
+        "description": "Hybrid retrieval over the knowledge base: FTS5 keyword + vector NN fused with RRF, optionally reranked. Returns top-k pages with snippets. Use to answer questions from the KB. Keyword-only without embeddings (leg: keyword).",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": {"type": "string", "description": "Free-text query, max 500 chars (search.max_query_chars; rejected on overflow)."},
+            "k": {"type": "integer", "minimum": 1, "maximum": 20, "description": "Result cap. Default search.limit (5)."},
+            "rerank": {"type": "boolean", "description": "Enable/disable rerank-2.5 (default on when available)."}
+          },
+          "required": ["query"]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "irminsul_get",
+        "description": "Read one page's full content by slug (e.g. concepts/quantum).",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "slug": {"type": "string", "description": "Validated slug: lowercase segments [a-z0-9][a-z0-9._-]* separated by /. Must start with an allowed top-level namespace (namespace.allow)."}
+          },
+          "required": ["slug"]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "irminsul_list",
+        "description": "Enumerate pages (slug/type/title/updated). Use --limit to cap; hard-capped by list.limit config.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "limit": {"type": "integer", "minimum": 0, "description": "Max results (default and cap: list.limit, default 1000)."},
+            "include_deleted": {"type": "boolean", "description": "Include soft-deleted pages."}
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "irminsul_put",
+        "description": "Upsert (create-or-update) a page by slug. Re-chunks and embeds on write (best-effort; embed failures reported in embed_error, never block the write). Frontmatter keys consumed: type, title, created, updated, tags, links. Content cap put.max_chars (default 200k).",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "slug": {"type": "string", "description": "Validated slug under an allowed namespace."},
+            "content": {"type": "string", "description": "Markdown body (may include frontmatter block). Max 200k chars."},
+            "no_embed": {"type": "boolean", "description": "Skip embedding on write; leave chunks stale for `embed --stale`."}
+          },
+          "required": ["slug", "content"]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "irminsul_delete",
+        "description": "Soft-delete a page (recoverable within lifecycle.soft_delete_hours, default 72h).",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "slug": {"type": "string", "description": "Validated slug."}
+          },
+          "required": ["slug"]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "irminsul_restore",
+        "description": "Undo a soft-delete (page level).",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "slug": {"type": "string", "description": "Validated slug."}
+          },
+          "required": ["slug"]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "irminsul_graph",
+        "description": "One-hop neighborhood of a page: outgoing wikilink edges (body + frontmatter, merged via-label) + incoming backlinks.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "slug": {"type": "string", "description": "Validated slug. Existing-but-unlinked pages still resolve."}
+          },
+          "required": ["slug"]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "irminsul_doctor",
+        "description": "Store health check: config, schema version, FTS/vec0, duplicate slugs, stale embed/FTS counts, key presence (name-only). exit 0 = structurally sound.",
+        "parameters": {"type": "object", "properties": {}}
+      }
+    }
+  ]
+}
