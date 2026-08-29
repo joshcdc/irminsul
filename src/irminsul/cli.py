@@ -256,6 +256,16 @@ def doctor(
         # retrieval is safe. Fail closed on corruption, not on pipeline lag.
     )
     extra = {}
+    # D5 secrets: presence check ONLY (name/boolean, never the value). Deviation:
+    # "key is set" belongs as a readiness signal, not a structural `ok` gate —
+    # search degrades to keyword-only without a key (designed).
+    provider = cfg.resolve("embed.provider")
+    key_name = "VOYAGE_API_KEY" if provider == "voyage" else None
+    if key_name:
+        checks["key_set"] = os.environ.get(key_name) is not None  # never the value
+        if not checks["key_set"]:
+            extra["hint"] = (f"{key_name} not set in env — embedding will fail; "
+                             f"set it or use embed.provider=fake (offline/keyword-only)")
     if fix:
         extra["migrated"] = migrated
     if not checks.get("schema_ok"):

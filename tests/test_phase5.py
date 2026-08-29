@@ -292,3 +292,57 @@ def test_import_max_file_bytes_skips_oversize(tmp_path):
     assert '"imported": 1' in body
     assert '"skipped": 1' in body
     assert "max_file_bytes" in body
+
+
+# ------------------------------------------------------------------ D5: env-only secrets
+
+def test_config_set_refuses_unknown_secret_knob(tmp_path):
+    home, _ = _setup(tmp_path)
+    # No key-shaped knob exists in DEFAULTS -> setting one is structurally refused
+    # (CLI verb is `config <key> <value>`, no set/get subcommands)
+    r = _cli(["config", "embed.api_key", "sk-fake"], home)
+    assert r.returncode == 1
+    assert "unknown knob" in r.stderr
+    r = _cli(["config", "embed.api_key"], home)
+    assert r.returncode == 1
+    assert "unknown knob" in r.stderr
+
+
+def test_config_get_all_has_no_secret_values(tmp_path):
+    home, _ = _setup(tmp_path)
+    r = _cli(["config", "--json"], home)
+    assert r.returncode == 0, r.stderr
+    body = r.stdout
+    # no key-shaped knobs exposed; every printed value is a knob value
+    assert "api_key" not in body
+    assert "token" not in body
+    assert "secret" not in body
+
+
+def test_doctor_reports_key_presence_name_only(tmp_path):
+    home, _ = _setup(tmp_path)
+    env = dict(os.environ)
+    env["HOME"] = str(home)
+    env["USERPROFILE"] = str(home)
+    env["IRMINSUL_EMBED_PROVIDER"] = "voyage"
+    # neutralize the project .env loader so it can't inject VOYAGE_API_KEY
+    env["IRMINSUL_ENV_FILE"] = str(tmp_path / "nonexistent.env")
+    env.pop("VOYAGE_API_KEY", None)
+    # no VOYAGE_API_KEY in env -> doctor reports key_set:false (readiness, not ok-fail)
+    r = subprocess.run(
+        [sys.executable, "-m", "irminsul", "doctor", "--json"],
+        capture_output=True, text=True, env=env, cwd=str(ROOT))
+    assert r.returncode == 0, r.stderr  # structural ok stays green; hint is informational
+    body = r.stdout
+    assert '"key_set": false' in body
+    assert "VOYAGE_API_KEY" in body  # name is fine
+    assert "sk-" not in body         # value never present
+    # with a key set, doctor reports presence — but never echoes the value
+    env["VOYAGE_API_KEY"] = "sk-super-secret-123"
+    r = subprocess.run(
+        [sys.executable, "-m", "irminsul", "doctor", "--json"],
+        capture_output=True, text=True, env=env, cwd=str(ROOT))
+    assert r.returncode == 0, r.stderr
+    assert '"key_set": true' in r.stdout
+    assert "sk-super-secret" not in r.stdout  # presence only, value never leaks
+    assert "sk-super-secret" not in r.stderr
