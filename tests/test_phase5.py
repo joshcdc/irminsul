@@ -17,6 +17,7 @@ where links are needed, and skip-if-not-privileged for POSIX symlink variants.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -399,3 +400,47 @@ def test_search_embed_failure_warning_is_metadata_only(tmp_path):
     # every warning error is metadata-only: the query text and payload never appear
     for bad in ("QUERYMARKER", "127.0.0.1", "VOYAGE_API_KEY"):
         assert bad not in body
+
+
+# ------------------------------------------------------------------ launcher (gate 8 / task 7)
+
+_PWSH = shutil.which("powershell.exe") or shutil.which("pwsh")
+
+
+def _run_launcher(home, powershell, psfile, outfile, args, expect_rc):
+    script = (
+        "$ErrorActionPreference = 'Continue'\n"
+        f"$env:HOME = '{home}'; $env:USERPROFILE = '{home}'\n"
+        "$env:IRMINSUL_EMBED_PROVIDER = 'fake'\n"
+        "$env:IRMINSUL_ENV_FILE = Join-Path $env:HOME 'nonexistent.env'\n"
+        f"& '{ROOT / 'scripts' / 'irminsul.ps1'}' {args} *> '{outfile}'\n"
+        "exit $LASTEXITCODE\n"
+    )
+    Path(psfile).write_text(script, encoding="utf-8")
+    r = subprocess.run([powershell, "-NoProfile", "-ExecutionPolicy", "Bypass",
+                        "-File", psfile], capture_output=True, text=True,
+                       env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)},
+                       timeout=180, cwd=str(ROOT))
+    out = Path(outfile).read_text(encoding="utf-8", errors="replace") if Path(outfile).exists() else ""
+    return r.returncode, out
+
+
+@pytest.mark.skipif(not _PWSH, reason="PowerShell unavailable")
+def test_launcher_green_gate_passes_through(tmp_path):
+    home, root = _setup(tmp_path)
+    _cli(["put", "concepts/hello", "--no-embed", "--json"], home, input="hi there")
+    rc, out = _run_launcher(home, _PWSH, tmp_path / "l.ps1", tmp_path / "o.txt",
+                            "search hello --json", 0)
+    assert rc == 0, out
+    assert '"results"' in out  # verbatim pass-through reached search
+
+
+@pytest.mark.skipif(not _PWSH, reason="PowerShell unavailable")
+def test_launcher_red_gate_refuses_broken_store(tmp_path):
+    home, _ = _setup(tmp_path)
+    db_file = Path(home) / ".irminsul" / "irminsul.db"
+    db_file.unlink()  # break the store
+    rc, out = _run_launcher(home, _PWSH, tmp_path / "l.ps1", tmp_path / "o.txt",
+                            "search hello --json", 1)
+    assert rc == 1
+    assert "gate failed" in out or "unhealthy" in out
