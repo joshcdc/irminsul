@@ -1,6 +1,6 @@
 # Phase 5 — Security Hardening + Agent UX Spec (changelog-ready)
 
-Status: **PENDING (2026-08-29)** — decisions 1–5 + launcher locked; not yet built. Superseded-on-ship by the plan changelog entry; kept as the design record.
+Status: **SHIPPED (2026-08-29)** — decisions 1–5 + launcher built, all 11 verify gates green (79+ pytest incl. 27 phase-5 adversarial tests). Superseded-on-ship by the plan changelog entry; kept as the design record.
 Approved scope: security-hardening audit (§3.6 as the checklist) + agent-facing packaging (AGENT_GUIDE.md already live; integrations/, launcher, README-security in this phase).
 No schema change — no migration, no backup needed.
 
