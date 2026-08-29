@@ -8,12 +8,16 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .paths import PathUnsafeError, is_remote_or_device
+
 SNAPSHOT_GLOB = "irminsul-*.db"
 
 
 def backup(db_path, backup_dir, keep: int = 10) -> dict:
     """Consistent single-file snapshot via VACUUM INTO (NOT raw `cp`)."""
     backup_dir = Path(backup_dir)
+    if is_remote_or_device(backup_dir):
+        raise PathUnsafeError(f"remote/device backup dir refused: {backup_dir}")
     backup_dir.mkdir(parents=True, exist_ok=True)
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     dest = backup_dir / f"irminsul-{ts}.db"
@@ -50,6 +54,9 @@ def resolve_snapshot(backup_dir, target) -> Path:
 
 def recover(db_path, snapshot: Path) -> dict:
     """Replace the whole store from a snapshot (DESTRUCTIVE — callers gate with --yes)."""
+    snapshot = Path(snapshot)
+    if is_remote_or_device(snapshot):
+        raise PathUnsafeError(f"remote/device snapshot refused: {snapshot}")
     db_path = Path(db_path)
     tmp = Path(str(db_path) + ".recover")
     shutil.copy2(snapshot, tmp)

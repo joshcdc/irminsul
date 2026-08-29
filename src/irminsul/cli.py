@@ -23,6 +23,7 @@ from . import db
 from . import io as kbio
 from . import pages
 from . import search as kbsearch
+from .paths import PathUnsafeError, is_remote_or_device
 from . import vectors
 from .embed import get_embedder
 
@@ -122,7 +123,15 @@ def _embed_ids(conn, emb, chunk_ids, model: str) -> int:
 
 def _read_input(file: Optional[Path]) -> str:
     if file is not None:
-        return Path(file).read_text(encoding="utf-8")
+        # D1: `put --file` is an explicit trust boundary (exempt from root
+        # confinement) BUT remote/device namespaces are never legitimate
+        # ingestion sources — refuse before opening.
+        p = Path(file)
+        if p.is_dir():
+            raise UsageError(f"--file is a directory: {file}")
+        if is_remote_or_device(p):
+            raise UsageError(f"remote/device file refused: {file}")
+        return p.read_text(encoding="utf-8")
     if sys.stdin.isatty():
         raise UsageError("no input: pass --file PATH or pipe content via stdin")
     return sys.stdin.read()
@@ -538,6 +547,8 @@ def import_cmd(
 ):
     """Batch slug-upsert ingest of a markdown tree. IDEMPOTENT — re-runs safe."""
     allowed = cfg.resolve("namespace.allow")
+    if is_remote_or_device(dir):
+        raise UsageError(f"remote/device import dir refused: {dir}")
     if not Path(dir).is_dir():
         raise UsageError(f"not a directory: {dir}")
     with _store() as conn:
@@ -551,6 +562,8 @@ def export(
     as_json: bool = typer.Option(False, "--json"),
 ):
     """DB -> markdown (human/Obsidian view); tree derived from slug prefixes."""
+    if is_remote_or_device(dir):
+        raise UsageError(f"remote/device export dir refused: {dir}")
     with _store() as conn:
         res = kbio.export_dir(conn, dir)
     emit({"ok": True, **res}, as_json)
@@ -848,6 +861,11 @@ def main():
     except sqlite3.Error as e:
         print(f"irminsul: store error: {e}", file=sys.stderr)
         raise SystemExit(EXIT_INFRA)
+    except PathUnsafeError as e:
+        # D1 contestable input (traversal / junction escape / remote-device):
+        # the caller handed a hostile path — a user error, not infra.
+        print(f"irminsul: unsafe path: {e}", file=sys.stderr)
+        raise SystemExit(EXIT_USER)
     except KeyboardInterrupt:
         raise SystemExit(130)
     except Exception as e:  # pragma: no cover

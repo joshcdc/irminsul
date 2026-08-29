@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from . import pages
+from .paths import PathUnsafeError, ensure_under_root, is_remote_or_device
 
 # Keys upsert_page actually consumes from frontmatter. Anything else the parser
 # collects is REPORT-ONLY (surfaced in put/import output, never stored) — the
@@ -90,17 +91,30 @@ def import_dir(conn, root, allowed=None, dry_run: bool = False) -> dict:
 
     Files with frontmatter provide type/title/created/tags. Files outside the
     namespace allowlist are skipped (fail closed) and reported in `errors`.
+
+    D1 path safety: `root` is an explicit trust boundary (caller handed it).
+    The RECURSION is derived — every file the scanner yields must resolve
+    inside the canonicalized root; a symlink/junction planted inside the tree
+    pointing outside is refused (fail closed), never read.
     """
     root = Path(root)
+    if is_remote_or_device(root):
+        raise PathUnsafeError(f"remote/device import root refused: {root}")
     if not root.is_dir():
         raise FileNotFoundError(root)
-    files = sorted(p for p in root.rglob("*.md"))
+    root_r = root.resolve()  # canonicalize once; everything derived is checked against THIS
+    files = sorted(p for p in root_r.rglob("*.md"))
     imported = 0
     errors = []
     dropped = []
     invalid = []
     for p in files:
-        rel = p.relative_to(root)
+        try:
+            p_r = ensure_under_root(p, root_r)  # rejects .. climb AND junction escapes
+        except PathUnsafeError as e:
+            errors.append({"file": str(p), "error": str(e)})
+            continue
+        rel = p_r.relative_to(root_r)
         try:
             slug = pages.validate_slug(slug_from_rel(rel))
             pages.check_namespace(slug, allowed)
@@ -110,7 +124,7 @@ def import_dir(conn, root, allowed=None, dry_run: bool = False) -> dict:
         if dry_run:
             imported += 1
             continue
-        text = p.read_text(encoding="utf-8")
+        text = p_r.read_text(encoding="utf-8")
         meta, body = parse_frontmatter(text)
         dkeys = sorted(set(meta) - FRONTMATTER_KEYS)
         if dkeys:
@@ -137,16 +151,28 @@ def import_dir(conn, root, allowed=None, dry_run: bool = False) -> dict:
 
 
 def export_dir(conn, out_dir: str) -> dict:
-    """DB -> markdown tree derived from slug prefixes (the human view)."""
+    """DB -> markdown tree derived from slug prefixes (the human view).
+
+    D1 path safety: `out` is an explicit trust boundary (caller handed it).
+    Each DESTINATION is derived from a slug — even though slugs are validated
+    (no ``..``), a marker file/symlink/junction planted at the destination
+    could redirect the write outside. Resolve-then-check every destination
+    against the canonicalized output root; fail closed (PathUnsafeError) on
+    escape. Writes use the RESOLVED destination, never the raw string.
+    """
     out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+    if is_remote_or_device(out):
+        raise PathUnsafeError(f"remote/device export dir refused: {out}")
+    out_r = out.resolve()
+    out_r.mkdir(parents=True, exist_ok=True)
     n = 0
     rows = conn.execute(
         "SELECT id, slug, type, title, created, updated, content_md FROM pages"
         " WHERE deleted_at IS NULL ORDER BY slug"
     ).fetchall()
     for row in rows:
-        dest = out / Path(str(row["slug"]).replace("/", os.sep) + ".md")
+        raw_dest = out_r / Path(str(row["slug"]).replace("/", os.sep) + ".md")
+        dest = ensure_under_root(raw_dest, out_r)  # reject .. escape + planted junction
         dest.parent.mkdir(parents=True, exist_ok=True)
         fm = build_frontmatter(
             type=row["type"], title=row["title"],

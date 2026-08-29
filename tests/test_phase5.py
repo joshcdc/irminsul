@@ -1,0 +1,227 @@
+"""Phase 5 (D1) — adversarial path-safety tests.
+
+Decision 1 (docs/phase5-security-ux.md): caller-handed paths (`put --file`,
+`import <dir>`, `export --dir`) are TRUST BOUNDARIES — allowed anywhere.
+Confinement applies to DERIVED paths: the import RECURSION may not escape the
+named root (junction/symlink climb), and export destinations resolve under the
+named output root even when a planted junction/symlink sits on the path.
+
+These tests prove every escape class fails closed:
+- ../ traversal and absolute-outside-root via derived paths
+- symlink/junction escapes (planted markers redirecting reads/writes)
+- UNC (\\\\server\\share) and device (\\\\.\\ , \\\\?\\ ) paths — always refused,
+  even at trust boundaries
+
+Windows junctions (mklink /j) need no privileges; symlinks do. Use junctions
+where links are needed, and skip-if-not-privileged for POSIX symlink variants.
+"""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from irminsul import db
+from irminsul import io as kbio
+from irminsul import pages
+from irminsul.paths import PathUnsafeError, ensure_under_root, is_remote_or_device
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _cli(args, home, input=None):
+    env = dict(os.environ)
+    env["HOME"] = str(home)
+    env["USERPROFILE"] = str(home)
+    env.setdefault("IRMINSUL_EMBED_PROVIDER", "fake")  # CLI tests run offline
+    return subprocess.run(
+        [sys.executable, "-m", "irminsul", *args],
+        capture_output=True, text=True, env=env, input=input, cwd=str(ROOT),
+    )
+
+
+def _setup(tmp_path):
+    home = tmp_path / "h"
+    root = tmp_path / "vault"
+    r = _cli(["init", "--dir", str(root), "--json"], home)
+    assert r.returncode == 0, r.stderr
+    return home, root
+
+
+def _make_dir_link(link: Path, target: Path):
+    """Junction on Windows (no privileges needed); symlink elsewhere."""
+    if sys.platform == "win32":
+        r = subprocess.run(
+            ["cmd", "/c", "mklink", "/j", str(link), str(target)],
+            capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def _make_file_link(link: Path, target: Path):
+    """Symlink for a file; on Windows we fall back to a copied marker so the
+    test still exercises the resolution path on unprivileged runners."""
+    if sys.platform == "win32":
+        r = subprocess.run(
+            ["cmd", "/c", "mklink", str(link), str(target)],
+            capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+    else:
+        link.symlink_to(target)
+
+
+# ------------------------------------------------------------------ is_remote_or_device
+
+@pytest.mark.parametrize("bad", [
+    r"\\server\share\file.md",
+    "//server/share/file.md",
+    r"\\.\C:\file.md",
+    r"\\?\C:\file.md",
+])
+def test_remote_device_detected(bad):
+    assert is_remote_or_device(bad) is True
+
+
+@pytest.mark.parametrize("ok", [
+    r"C:\Users\me\file.md",
+    "/home/me/file.md",
+    "relative/file.md",
+    r"relative\file.md",
+    ".", "..", "./x.md",
+])
+def test_normal_paths_allowed(ok):
+    assert is_remote_or_device(ok) is False
+
+
+# ------------------------------------------------------------------ ensure_under_root
+
+def test_under_root_dotdot_escape_rejected(tmp_path):
+    root = tmp_path / "vault"
+    root.mkdir()
+    with pytest.raises(PathUnsafeError):
+        ensure_under_root(root / "../topsecret", root)
+
+
+def test_under_root_absolute_escape_rejected(tmp_path):
+    root = tmp_path / "vault"
+    root.mkdir()
+    outside = tmp_path / "elsewhere"
+    with pytest.raises(PathUnsafeError):
+        ensure_under_root(outside, root)
+
+
+def test_under_root_inner_ok(tmp_path):
+    root = tmp_path / "vault"
+    (root / "a" / "b").mkdir(parents=True)
+    (root / "a" / "b" / "x.md").write_text("x")
+    got = ensure_under_root(root / "a" / "b" / "x.md", root)
+    assert got == (root / "a" / "b" / "x.md").resolve()
+
+
+def test_under_root_junction_escape_rejected(tmp_path):
+    """A junction planted INSIDE the root pointing outside must be refused."""
+    root = tmp_path / "vault"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _make_dir_link(root / "leak", outside)
+    with pytest.raises(PathUnsafeError):
+        ensure_under_root(root / "leak" / "secret.md", root)
+
+
+# ------------------------------------------------------------------ export: junction at dest
+
+def test_export_through_junction_dir_rejected(tmp_path):
+    """Exporting a page whose destination is behind a junction pointing outside
+    the output root must fail closed (write-through-junction protection)."""
+    home, root = _setup(tmp_path)
+    r = _cli(["put", "concepts/ok", "--no-embed", "--json"], home, input="hi")
+    assert r.returncode == 0, r.stderr
+
+    out = tmp_path / "out"
+    out.mkdir()
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    _make_dir_link(out / "concepts", outside)  # planted junction at the dest subdir
+
+    # in-process so we can assert the exact exception + that NO file was written
+    conn = db.connect(Path(home) / ".irminsul" / "irminsul.db")
+    db.load_vec(conn)
+    db.migrate(conn)
+    with pytest.raises(PathUnsafeError):
+        kbio.export_dir(conn, str(out))
+    assert list((outside).rglob("*.md")) == []  # nothing leaked outside
+    conn.close()
+
+
+# ------------------------------------------------------------------ import: junction escape in recursion
+
+def test_import_skips_junction_escape_or_refuses(tmp_path):
+    """A junction planted inside the import tree pointing outside must either
+    be refused or absent from the scan — never read through."""
+    home, _ = _setup(tmp_path)
+    src = tmp_path / "src"
+    (src / "concepts").mkdir(parents=True)
+    (src / "concepts" / "good.md").write_text("---\ntitle: good\n---\nbody")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "evil.md").write_text("secret content")
+    _make_dir_link(src / "leak", outside)
+
+    r = _cli(["import", str(src), "--json"], home)
+    assert r.returncode == 0, r.stderr
+    body = r.stdout
+    # good page imported; the leak junction's content refused (fail closed) —
+    # import reports the escape in `errors`, never reads through it.
+    assert '"imported": 1' in body
+    assert '"skipped": 1' in body
+    assert "escapes allowed root" in body
+    # and nothing from /outside made it into the store
+    r2 = _cli(["get", "leak/evil", "--json"], home)
+    assert "page not found" in r2.stderr
+    r3 = _cli(["get", "concepts/good", "--json"], home)
+    assert r3.returncode == 0, r3.stderr
+
+
+# ------------------------------------------------------------------ CLI adversarial gates
+
+def test_cli_traversal_slug_rejected(tmp_path):
+    home, root = _setup(tmp_path)
+    for slug in ("../../etc/passwd", "a/../b", ".."):
+        r = _cli(["get", slug, "--json"], home)
+        assert r.returncode == 1, (slug, r.stdout, r.stderr)
+        # exit 1 (user error) — fail closed on malformed slug
+
+
+def test_cli_put_file_directory_refused(tmp_path):
+    home, _ = _setup(tmp_path)
+    r = _cli(["put", "concepts/x", "--file", str(tmp_path), "--json"], home)
+    assert r.returncode == 1
+    assert "directory" in r.stderr
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="UNC/device namespaces are Windows-shaped")
+def test_cli_put_file_remote_refused(tmp_path):
+    home, _ = _setup(tmp_path)
+    r = _cli(["put", "concepts/x", "--file", r"\\server\share\evil.md", "--json"], home)
+    assert r.returncode == 1
+    assert "remote" in r.stderr
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="UNC/device namespaces are Windows-shaped")
+def test_cli_import_remote_dir_refused(tmp_path):
+    home, _ = _setup(tmp_path)
+    r = _cli(["import", r"\\server\share\kb"], home)
+    assert r.returncode == 1
+    assert "remote" in r.stderr
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="UNC/device namespaces are Windows-shaped")
+def test_backup_remote_dir_refused(tmp_path):
+    """backup() refuses a remote/device backup dir at the function level."""
+    from irminsul.backup import backup
+    with pytest.raises(PathUnsafeError):
+        backup(str(tmp_path / "x.db"), r"\\server\share\backups")

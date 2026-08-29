@@ -61,7 +61,7 @@ No schema change — no migration, no backup needed.
 ## 6. Verify gates (each must pass green)
 
 1. `../`-traversal on `get`/`put` (via slug or `--file`) → fails closed, exit 1, no file touched.
-2. Absolute-path `import` outside root → fails closed, exit 1.
+2. Absolute-path `import <dir>` / `export --dir` → **allowed** (trust boundary, decision 1); but the import **recursion** must not escape the named root — a junction/symlink inside the tree pointing outside is reported in `errors` and never read.
 3. Junction-inside-vault pointing outside root → `export`/`import` refuse the escaped path.
 4. UNC `\\server\share` and `\\.\` device path → refused.
 5. Key-shaped value in config → cannot be stored; `config get` has no key to find; `doctor` flags presence-by-name only.
