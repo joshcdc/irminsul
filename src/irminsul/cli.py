@@ -332,6 +332,13 @@ def search(
     Output `leg` (hybrid|keyword|vector) tells which axes contributed; `warnings`
     reports provider/leg failures — displayed, never repaired."""
     limit = max(1, min(k if k is not None else int(cfg.resolve("search.limit")), 20))
+    max_q = int(cfg.resolve("search.max_query_chars"))
+    if len(query) > max_q:
+        # D4: cost guard — reject (never truncate) so a huge query can't be
+        # embedded/reranked (both billed per token). Zero spend on overflow.
+        raise UsageError(
+            f"query exceeds search.max_query_chars ({len(query)} > {max_q})"
+        )
     warnings = []
     try:
         emb = _make_embedder()
@@ -369,6 +376,12 @@ def put(
     best-effort: a missing/misconfigured provider is REPORTED as embed_error,
     never blocks the write (repair via `irminsul embed --stale`)."""
     content = _read_input(file)
+    max_chars = int(cfg.resolve("put.max_chars"))
+    if len(content) > max_chars:
+        raise UsageError(
+            f"content exceeds put.max_chars ({len(content)} > {max_chars}) — "
+            f"split it or raise the cap (env IRMINSUL_PUT_MAX_CHARS)"
+        )
     meta, body = kbio.parse_frontmatter(content)
     allowed = cfg.resolve("namespace.allow")
     try:
@@ -448,6 +461,10 @@ def list_cmd(
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Enumerate pages."""
+    # D4: clamp the surface default/flag to the config cap — a rogue agent
+    # can't force a full-DB dump even with a huge --limit.
+    cap = int(cfg.resolve("list.limit"))
+    limit = max(0, min(limit if limit is not None else cap, cap))
     with _store() as conn:
         rows = pages.list_pages(conn, limit=limit, include_deleted=include_deleted)
     items = [
@@ -552,7 +569,9 @@ def import_cmd(
     if not Path(dir).is_dir():
         raise UsageError(f"not a directory: {dir}")
     with _store() as conn:
-        res = kbio.import_dir(conn, dir, allowed=allowed, dry_run=dry_run)
+        res = kbio.import_dir(
+            conn, dir, allowed=allowed, dry_run=dry_run,
+            max_file_bytes=int(cfg.resolve("import.max_file_bytes")))
     emit({"ok": True, "dry_run": dry_run, **res}, as_json)
 
 

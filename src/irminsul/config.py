@@ -50,6 +50,12 @@ DEFAULTS: "dict[str, object]" = {
     ],  # content namespaces only; admin/handoffs are disk-only zones
     "chunk.size": 600,
     "chunk.overlap": 60,
+    # Phase 5 (D4) resource caps — a buggy/rogue agent can't OOM the process,
+    # dump the whole DB, or run up a bill. Fail closed on overflow.
+    "put.max_chars": 200_000,
+    "import.max_file_bytes": 200_000,
+    "list.limit": 1_000,
+    "search.max_query_chars": 500,
     "embed.provider": "voyage",  # voyage | fake (tests/offline). Swap = config change, not code.
     "embed.model": "voyage-4-large",
     "embed.dim": 1024,           # vec0 float[?] schema-sizing: must match chunk_embeddings

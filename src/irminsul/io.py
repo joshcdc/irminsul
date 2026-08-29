@@ -86,7 +86,8 @@ def slug_from_rel(rel: Path) -> str:
     return str(rel).replace("\\", "/")[:-3] if str(rel).endswith(".md") else str(rel).replace("\\", "/")
 
 
-def import_dir(conn, root, allowed=None, dry_run: bool = False) -> dict:
+def import_dir(conn, root, allowed=None, dry_run: bool = False,
+               max_file_bytes: int | None = None) -> dict:
     """Batch slug-upsert ingest. IDEMPOTENT — re-runs overwrite in place.
 
     Files with frontmatter provide type/title/created/tags. Files outside the
@@ -125,6 +126,10 @@ def import_dir(conn, root, allowed=None, dry_run: bool = False) -> dict:
             imported += 1
             continue
         text = p_r.read_text(encoding="utf-8")
+        if max_file_bytes is not None and len(text.encode("utf-8")) > max_file_bytes:
+            errors.append({"file": rel.as_posix(),
+                           "error": f"exceeds import.max_file_bytes ({max_file_bytes})"})
+            continue
         meta, body = parse_frontmatter(text)
         dkeys = sorted(set(meta) - FRONTMATTER_KEYS)
         if dkeys:

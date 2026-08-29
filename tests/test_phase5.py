@@ -225,3 +225,70 @@ def test_backup_remote_dir_refused(tmp_path):
     from irminsul.backup import backup
     with pytest.raises(PathUnsafeError):
         backup(str(tmp_path / "x.db"), r"\\server\share\backups")
+
+
+# ------------------------------------------------------------------ D4: resource caps
+
+def test_put_max_chars_rejected(tmp_path):
+    home, _ = _setup(tmp_path)
+    big = "x" * 400_000  # > default put.max_chars 200k
+    r = _cli(["put", "concepts/big", "--no-embed", "--json"], home, input=big)
+    assert r.returncode == 1
+    assert "put.max_chars" in r.stderr
+    assert '"concepts/big"' not in r.stdout  # nothing stored
+
+
+def test_put_normal_size_ok(tmp_path):
+    home, _ = _setup(tmp_path)
+    r = _cli(["put", "concepts/ok", "--no-embed", "--json"], home, input="small body")
+    assert r.returncode == 0, r.stderr
+
+
+def test_list_limit_clamped_by_config(tmp_path):
+    home, _ = _setup(tmp_path)
+    for i in range(5):
+        r = _cli(["put", f"concepts/p{i}", "--no-embed", "--json"], home, input=f"body {i}")
+        assert r.returncode == 0, r.stderr
+    # cap the config to 2 via env (resolution: env > config > default)
+    env = dict(os.environ)
+    env["HOME"] = str(home)
+    env["USERPROFILE"] = str(home)
+    env["IRMINSUL_EMBED_PROVIDER"] = "fake"
+    env["IRMINSUL_LIST_LIMIT"] = "2"
+    r = subprocess.run(
+        [sys.executable, "-m", "irminsul", "list", "--limit", "100", "--json"],
+        capture_output=True, text=True, env=env, cwd=str(ROOT))
+    assert r.returncode == 0, r.stderr
+    body = r.stdout
+    assert '"count": 2' in body  # clamped, not 100, not 5
+
+
+def test_search_max_query_chars_rejected(tmp_path):
+    home, _ = _setup(tmp_path)
+    r = _cli(["put", "concepts/ok", "--no-embed", "--json"], home, input="body")
+    assert r.returncode == 0, r.stderr
+    big_q = "q" * 600  # > default search.max_query_chars 500
+    r = _cli(["search", big_q, "--json"], home)
+    assert r.returncode == 1
+    assert "search.max_query_chars" in r.stderr
+
+
+def test_import_max_file_bytes_skips_oversize(tmp_path):
+    home, _ = _setup(tmp_path)
+    src = tmp_path / "src"
+    (src / "concepts").mkdir(parents=True)
+    (src / "concepts" / "small.md").write_text("---\ntitle: small\n---\nok")
+    (src / "concepts" / "giant.md").write_text("x" * 500_000)  # > default 200k bytes
+
+    env = dict(os.environ)
+    env["HOME"] = str(home)
+    env["USERPROFILE"] = str(home)
+    env["IRMINSUL_EMBED_PROVIDER"] = "fake"
+    r = subprocess.run(
+        [sys.executable, "-m", "irminsul", "import", str(src), "--json"],
+        capture_output=True, text=True, env=env, cwd=str(ROOT))
+    assert r.returncode == 0, r.stderr
+    body = r.stdout
+    assert '"imported": 1' in body
+    assert '"skipped": 1' in body
+    assert "max_file_bytes" in body
