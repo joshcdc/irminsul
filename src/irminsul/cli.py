@@ -24,6 +24,7 @@ from . import io as kbio
 from . import pages
 from . import search as kbsearch
 from .paths import PathUnsafeError, is_remote_or_device
+from .safeerr import safe_exc
 from . import vectors
 from .embed import get_embedder
 
@@ -354,7 +355,7 @@ def search(
         emb = _make_embedder()
     except Exception as e:
         emb = None  # embedding unavailable -> keyword-only (vector leg skipped)
-        warnings.append({"leg": "vector", "error": f"{type(e).__name__}: {e}"})
+        warnings.append({"leg": "vector", "error": safe_exc(e)})
     with _store() as conn:
         res = kbsearch.hybrid_search(
             conn, emb, query, limit=limit,
@@ -425,7 +426,7 @@ def put(
             try:
                 embedded = _embed_ids(conn, _make_embedder(), ids, cfg.resolve("embed.model"))
             except Exception as e:
-                embed_error = str(e)  # best-effort: repair via `embed --stale`
+                embed_error = safe_exc(e)  # best-effort: repair via `embed --stale`
 
     out = {
         "ok": True, "slug": slug, "page_id": page_id,
@@ -898,7 +899,7 @@ def main():
     except KeyboardInterrupt:
         raise SystemExit(130)
     except Exception as e:  # pragma: no cover
-        print(f"irminsul: unexpected error: {e}", file=sys.stderr)
+        print(f"irminsul: unexpected error: {safe_exc(e)}", file=sys.stderr)
         raise SystemExit(EXIT_INFRA)
 
 

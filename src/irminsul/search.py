@@ -14,12 +14,14 @@ Output meta (report-only, never repairs):
   warnings: list of {leg, error} — provider/leg FAILURES, for display/debug.
             An empty leg without a failure (e.g. no embeddings yet) is NOT a
             warning: `leg` already tells the caller coverage was reduced.
-"""
+"""Hybrid retrieval (Phase 2): FTS5 keyword ∪ vec0 KNN → RRF → rerank-2.5."""
 
 from __future__ import annotations
 
 import json
-import re
+from pathlib import Path
+
+from .safeerr import safe_exc
 
 
 def build_fts_query(text: str) -> str:
@@ -91,7 +93,7 @@ def hybrid_search(conn, embedder, query, limit: int = 5, rrf_k: int = 60,
                     " WHERE p.deleted_at IS NULL", (json.dumps(qvec), candidate_n))
             ]
         except Exception as e:
-            warnings.append({"leg": "vector", "error": f"{type(e).__name__}: {e}"})
+            warnings.append({"leg": "vector", "error": safe_exc(e)})
             vec_hits = []
 
     if not fts_hits and not vec_hits:
@@ -126,7 +128,7 @@ def hybrid_search(conn, embedder, query, limit: int = 5, rrf_k: int = 60,
             return {"results": results, "leg": leg_of(fts_hits, vec_hits),
                     "warnings": warnings}
         except Exception as e:
-            warnings.append({"leg": "rerank", "error": f"{type(e).__name__}: {e}"})
+            warnings.append({"leg": "rerank", "error": safe_exc(e)})
 
     results = [
         {"chunk_id": cid, "slug": info[cid]["slug"], "title": info[cid]["title"],

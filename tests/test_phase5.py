@@ -346,3 +346,56 @@ def test_doctor_reports_key_presence_name_only(tmp_path):
     assert '"key_set": true' in r.stdout
     assert "sk-super-secret" not in r.stdout  # presence only, value never leaks
     assert "sk-super-secret" not in r.stderr
+
+
+# ------------------------------------------------------------------ content-free logs
+
+def test_safe_exc_strips_httpx_payload():
+    """HTTPStatusError str() includes the response body — safe_exc must not."""
+    import httpx
+    from irminsul.safeerr import safe_exc
+    req = httpx.Request("POST", "https://api.voyageai.com/v1/embeddings")
+    # a 400 whose body echoes chunk text back at us
+    resp = httpx.Response(400, request=req, text='{"error": "expected a string: "my password is hunter2""}')
+    err = httpx.HTTPStatusError("bad", request=req, response=resp)
+    out = safe_exc(err)
+    assert "hunter2" not in out
+    assert "status=400" in out
+    assert "embeddings" in out  # request target of record is fine (metadata)
+
+
+def test_safe_exc_keeps_authored_type_and_caps_message():
+    from irminsul.safeerr import safe_exc
+    assert safe_exc(ValueError("VOYAGE_API_KEY not set")) == (
+        "ValueError: VOYAGE_API_KEY not set")
+    long = safe_exc(ValueError("x" * 10_000))
+    assert len(long) < 300
+
+
+def test_search_embed_failure_warning_is_metadata_only(tmp_path):
+    """Force the vector leg to fail via provider=fake-with-error substitute is
+    not reachable via CLI; instead assert the *wiring*: a run with provider
+    pointing at an unreachable base_url produces warnings of shape
+    {leg, error} where error never contains the query text."""
+    home, _ = _setup(tmp_path)
+    _cli(["put", "concepts/ok", "--no-embed", "--json"], home, input="hello body")
+    env = dict(os.environ)
+    env["HOME"] = str(home)
+    env["USERPROFILE"] = str(home)
+    env["IRMINSUL_EMBED_PROVIDER"] = "voyage"
+    env["VOYAGE_API_KEY"] = "sk-test"
+    env["IRMINSUL_EMBED_API_BASE"] = "http://127.0.0.1:1"  # nothing listens -> connection error
+    env["IRMINSUL_ENV_FILE"] = str(tmp_path / "nonexistent.env")
+    env.pop("VOYAGE_API_KEY", None)
+    env["VOYAGE_API_KEY"] = "sk-test"
+    r = subprocess.run(
+        [sys.executable, "-m", "irminsul", "search", "QUERYMARKER", "--json"],
+        capture_output=True, text=True, env=env, cwd=str(ROOT))
+    # keyword leg still returns results; embed failure becomes a warning
+    assert r.returncode == 0, r.stderr
+    body = r.stdout
+    assert "QUERYMARKER" not in body  # the query itself is not echoed back
+    assert '"leg": "keyword"' in body or '"warnings"' in body
+    # every warning error is metadata-only: the query text and payload never appear
+    for bad in ("QUERYMARKER", "127.0.0.1", "VOYAGE_API_KEY"):
+        assert bad not in body
