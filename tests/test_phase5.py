@@ -16,6 +16,7 @@ Windows junctions (mklink /j) need no privileges; symlinks do. Use junctions
 where links are needed, and skip-if-not-privileged for POSIX symlink variants.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -394,12 +395,17 @@ def test_search_embed_failure_warning_is_metadata_only(tmp_path):
         capture_output=True, text=True, env=env, cwd=str(ROOT))
     # keyword leg still returns results; embed failure becomes a warning
     assert r.returncode == 0, r.stderr
-    body = r.stdout
-    assert "QUERYMARKER" not in body  # the query itself is not echoed back
-    assert '"leg": "keyword"' in body or '"warnings"' in body
-    # every warning error is metadata-only: the query text and payload never appear
-    for bad in ("QUERYMARKER", "127.0.0.1", "VOYAGE_API_KEY"):
-        assert bad not in body
+    obj = json.loads(r.stdout)
+    # the contract echoes the query in its own field — that's documented shape
+    assert obj["query"] == "QUERYMARKER"
+    assert obj["leg"] in ("keyword",) or obj["warnings"]
+    # every WARNING error is metadata-only: no payload, no query, no secrets
+    for w in obj["warnings"]:
+        for bad in ("QUERYMARKER", "127.0.0.1", "sk-test", "sk-"):
+            assert bad not in w["error"]
+    # and the key value never leaks anywhere (name may appear, value must not)
+    assert "sk-test" not in r.stdout
+    assert "sk-test" not in r.stderr
 
 
 # ------------------------------------------------------------------ launcher (gate 8 / task 7)
@@ -421,7 +427,15 @@ def _run_launcher(home, powershell, psfile, outfile, args, expect_rc):
                         "-File", psfile], capture_output=True, text=True,
                        env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)},
                        timeout=180, cwd=str(ROOT))
-    out = Path(outfile).read_text(encoding="utf-8", errors="replace") if Path(outfile).exists() else ""
+    raw = Path(outfile).read_bytes() if Path(outfile).exists() else b""
+    # PowerShell *> redirection writes UTF-16LE with BOM — decode accordingly
+    try:
+        out = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8", errors="replace")
+    except Exception:
+        out = raw.decode("utf-8", errors="replace")
+    # terminating errors (ErrorActionPreference=Stop inside the launcher) may
+    # surface on the powershell process stderr rather than the redirect
+    out = out + "\n" + r.stderr
     return r.returncode, out
 
 

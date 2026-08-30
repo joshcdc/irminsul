@@ -14,12 +14,12 @@ Output meta (report-only, never repairs):
   warnings: list of {leg, error} — provider/leg FAILURES, for display/debug.
             An empty leg without a failure (e.g. no embeddings yet) is NOT a
             warning: `leg` already tells the caller coverage was reduced.
-"""Hybrid retrieval (Phase 2): FTS5 keyword ∪ vec0 KNN → RRF → rerank-2.5."""
+"""
 
 from __future__ import annotations
 
 import json
-from pathlib import Path
+import re
 
 from .safeerr import safe_exc
 
