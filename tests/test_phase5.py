@@ -294,6 +294,38 @@ def test_import_max_file_bytes_skips_oversize(tmp_path):
     assert '"imported": 1' in body
     assert '"skipped": 1' in body
     assert "max_file_bytes" in body
+    # the error carries the stat() byte count (500000 > 200000) — proof the
+    # size gate ran on stat, not on a post-read length check
+    assert "500000 > 200000" in body
+
+
+def test_import_refuses_oversize_before_reading(tmp_path, monkeypatch):
+    """B1: import must refuse via stat() BEFORE calling read_text — an
+    oversized file must never be loaded into memory. Patch read_text so it
+    explodes if the giant file is ever opened."""
+    src = tmp_path / "src"
+    (src / "concepts").mkdir(parents=True)
+    (src / "concepts" / "small.md").write_text("---\ntitle: small\n---\nok")
+    (src / "concepts" / "giant.md").write_text("x" * 500_000)
+
+    opened = []
+    orig_read = Path.read_text
+
+    def tracked(self, *a, **k):
+        opened.append(str(self).replace("\\", "/"))
+        assert "giant" not in str(self), "read_text() called on oversized file!"
+        return orig_read(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", tracked)
+    conn = db.connect(tmp_path / "t.db")
+    db.load_vec(conn)
+    db.migrate(conn)
+    res = kbio.import_dir(conn, str(src), allowed=None, max_file_bytes=200_000)
+    conn.close()
+    assert res["imported"] == 1
+    assert res["skipped"] == 1
+    assert "exceeds import.max_file_bytes" in res["errors"][0]["error"]
+    assert not any("giant" in p for p in opened)  # never opened, never read
 
 
 # ------------------------------------------------------------------ D5: env-only secrets

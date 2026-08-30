@@ -125,11 +125,16 @@ def import_dir(conn, root, allowed=None, dry_run: bool = False,
         if dry_run:
             imported += 1
             continue
+        # D4: stat BEFORE read — the cap exists to stop an oversized file from
+        # being loaded into memory at all (a 2 GB file must not cost 2 GB of
+        # RAM before being refused). Read only after the size gate passes.
+        if max_file_bytes is not None:
+            size = p_r.stat().st_size
+            if size > max_file_bytes:
+                errors.append({"file": rel.as_posix(),
+                               "error": f"exceeds import.max_file_bytes ({size} > {max_file_bytes})"})
+                continue
         text = p_r.read_text(encoding="utf-8")
-        if max_file_bytes is not None and len(text.encode("utf-8")) > max_file_bytes:
-            errors.append({"file": rel.as_posix(),
-                           "error": f"exceeds import.max_file_bytes ({max_file_bytes})"})
-            continue
         meta, body = parse_frontmatter(text)
         dkeys = sorted(set(meta) - FRONTMATTER_KEYS)
         if dkeys:
