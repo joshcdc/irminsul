@@ -44,7 +44,6 @@ if (-not (Test-Path -LiteralPath $VenvPython)) {
 
 # --- gate 2: doctor health check (structural integrity only) ---------------
 # '--json' for parseability; we only look at exit code + the 'ok' field.
-$env:IRMINSUL_NO_GATE = $null   # make sure no recursion guard is set in env
 $doctorOut = & $VenvPython -m $ModulePkg doctor --json 2>$null
 $doctorRc  = $LASTEXITCODE
 if ($doctorRc -ne 0) {
