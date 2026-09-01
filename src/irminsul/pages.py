@@ -6,6 +6,7 @@ paths only (`put` + `import`); soft delete with a recoverable window.
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime, timezone
 
@@ -139,8 +140,9 @@ def get_page(conn, slug, include_deleted: bool = False):
 
 
 def upsert_page(conn, slug, content_md, *, type="note", title=None, created=None,
-                updated=None, tags=None, links=None, chunk_size: int = 600,
-                chunk_overlap: int = 60, report=None, commit: bool = True) -> int:
+                updated=None, tags=None, links=None, frontmatter=None,
+                chunk_size: int = 600, chunk_overlap: int = 60, report=None,
+                commit: bool = True) -> int:
     """Write/overwrite a page by slug; re-chunk; revive if soft-deleted.
 
     `updated`: hybrid (Phase 3) — when provided it is honored with a
@@ -149,17 +151,21 @@ def upsert_page(conn, slug, content_md, *, type="note", title=None, created=None
     `links`: frontmatter `links:` targets (list); body [[wikilinks]] are
     extracted from content_md automatically. `report`: dict that receives
     `invalid_links` (report-only) when link targets fail slug validation.
+    `frontmatter` (v4): dict remainder of non-consumed keys, stored JSON
+    (sort_keys) in `pages.frontmatter`; None clears/keeps NULL. Preservation
+    only — never promoted into a typed column here.
     """
     slug = validate_slug(slug)
     now = _now()
     row = get_page(conn, slug, include_deleted=True)
+    fm_json = json.dumps(frontmatter, sort_keys=True, ensure_ascii=False) if frontmatter else None
     if row is None:
         created = created or now
         eff_updated = updated or now
         cur = conn.execute(
-            "INSERT INTO pages(slug, type, title, created, updated, content_md)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (slug, type or "note", title, created, eff_updated, content_md),
+            "INSERT INTO pages(slug, type, title, created, updated, content_md, frontmatter)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (slug, type or "note", title, created, eff_updated, content_md, fm_json),
         )
         page_id = cur.lastrowid
     else:
@@ -168,8 +174,8 @@ def upsert_page(conn, slug, content_md, *, type="note", title=None, created=None
         eff_updated = now if updated is None else max(row["updated"], updated)
         conn.execute(
             "UPDATE pages SET type = ?, title = ?, created = ?, updated = ?,"
-            " deleted_at = NULL, content_md = ? WHERE id = ?",
-            (type or "note", title, keep_created, eff_updated, content_md, page_id),
+            " deleted_at = NULL, content_md = ?, frontmatter = ? WHERE id = ?",
+            (type or "note", title, keep_created, eff_updated, content_md, fm_json, page_id),
         )
     _replace_chunks(conn, page_id, content_md, chunk_size, chunk_overlap)
     _replace_tags(conn, page_id, tags or [])

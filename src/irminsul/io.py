@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -23,6 +24,42 @@ def coerce_list(v):
     if isinstance(v, str):
         return [v]
     return list(v)
+
+
+def split_meta(meta, created_aliases=(), updated_aliases=()):
+    """Split parsed frontmatter into consumed values + the verbatim remainder.
+
+    Phase 6 (D1): alias promotion is CONSUME. A key promoted into typed
+    `created`/`updated` is excluded from the remainder and never re-emitted —
+    export stays byte-stable. Everything else unknown is preserved verbatim.
+    """
+    aliases_used = set()
+    created = meta.get("created") or None
+    if not created:
+        created, a = _first_of(meta, created_aliases)
+        if a is not None:
+            aliases_used.add(a)
+    updated = meta.get("updated") or None
+    if not updated:
+        updated, a = _first_of(meta, updated_aliases)
+        if a is not None:
+            aliases_used.add(a)
+    remainder = {k: v for k, v in meta.items()
+                 if k not in FRONTMATTER_KEYS and k not in aliases_used}
+    return {
+        "created": created, "updated": updated,
+        "type": meta.get("type", "note"), "title": meta.get("title"),
+        "tags": meta.get("tags") or [], "links": meta.get("links"),
+        "frontmatter": remainder or None,
+    }
+
+
+def _first_of(meta, aliases):
+    """(value, key) of the first alias key present in meta (list order), else (None, None)."""
+    for a in aliases or ():
+        if a in meta:
+            return meta[a], a
+    return None, None
 
 
 def parse_frontmatter(text: str):
@@ -87,7 +124,8 @@ def slug_from_rel(rel: Path) -> str:
 
 
 def import_dir(conn, root, allowed=None, dry_run: bool = False,
-               max_file_bytes: int | None = None) -> dict:
+               max_file_bytes: int | None = None,
+               created_aliases=(), updated_aliases=()) -> dict:
     """Batch slug-upsert ingest. IDEMPOTENT — re-runs overwrite in place.
 
     Files with frontmatter provide type/title/created/tags. Files outside the
@@ -107,7 +145,7 @@ def import_dir(conn, root, allowed=None, dry_run: bool = False,
     files = sorted(p for p in root_r.rglob("*.md"))
     imported = 0
     errors = []
-    dropped = []
+    frontmatter = []
     invalid = []
     for p in files:
         try:
@@ -136,25 +174,22 @@ def import_dir(conn, root, allowed=None, dry_run: bool = False,
                 continue
         text = p_r.read_text(encoding="utf-8")
         meta, body = parse_frontmatter(text)
-        dkeys = sorted(set(meta) - FRONTMATTER_KEYS)
-        if dkeys:
-            dropped.append({"file": rel.as_posix(), "keys": dkeys})
+        part = split_meta(meta, created_aliases, updated_aliases)
         lr = {}
         pages.upsert_page(conn, slug, body, commit=False,
-                          type=meta.get("type", "note"),
-                          title=meta.get("title"),
-                          created=meta.get("created"),
-                          updated=meta.get("updated"),
-                          tags=meta.get("tags") or [],
-                          links=coerce_list(meta.get("links")),
-                          report=lr)
+                          type=part["type"], title=part["title"],
+                          created=part["created"], updated=part["updated"],
+                          tags=part["tags"], links=coerce_list(part["links"]),
+                          frontmatter=part["frontmatter"], report=lr)
+        if part["frontmatter"]:
+            frontmatter.append({"file": rel.as_posix(), "keys": sorted(part["frontmatter"])})
         if lr.get("invalid_links"):
             invalid.append({"file": rel.as_posix(), "targets": lr["invalid_links"]})
         imported += 1
     conn.commit()  # one atomic transaction for the whole batch
     res = {"imported": imported, "skipped": len(errors), "errors": errors}
-    if dropped:
-        res["dropped"] = dropped  # report-only: keys parsed but not consumed
+    if frontmatter:
+        res["frontmatter"] = frontmatter  # per-file remainder preserved (v4, ratified 2026-08-31)
     if invalid:
         res["invalid_links"] = invalid  # report-only: link targets rejected
     return res

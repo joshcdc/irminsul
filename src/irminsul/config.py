@@ -66,6 +66,11 @@ DEFAULTS: "dict[str, object]" = {
     "search.w_vec": 1.0,
     "search.rerank": True,
     "search.reranker.model": "rerank-2.5",
+    # Phase 6 (v4 fidelity): foreign date-key spellings promoted into typed
+    # created/updated on ingest; a promoted key is CONSUMED (D1) — never echoed,
+    # so export stays byte-stable. The JSON remainder preserves everything else.
+    "frontmatter.created_aliases": ["created_at", "created_on", "creation_date"],
+    "frontmatter.updated_aliases": ["updated_at", "updated_on", "modified", "lastmod"],
     "lifecycle.soft_delete_hours": 72,
 }
 

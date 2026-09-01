@@ -1,12 +1,21 @@
-"""Phase 6 — v4 schema: additive pages.frontmatter JSON column (fidelity).
+"""Phase 6 — v4 schema: additive pages.frontmatter JSON column (fidelity) + write path.
 
 The v4 delta is a single ALTER TABLE ADD COLUMN — the whole point is that it
 is additive and lossless: no vec0 touch, no data rewrite, NO re-embed event.
 These tests pin that property so a future migration can't silently burn
-embeddings again (the v2 lesson).
+embeddings again (the v2 lesson). Plus the Phase-6 write-path decisions:
+D1 alias-consume (never echo) and D2 dropped-keys removal.
 """
 
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 from irminsul import db
+
+ROOT = Path(__file__).resolve().parent.parent
 
 # Faithful v3 store (Phase 3 state): pages WITHOUT frontmatter, vec0 float[1024],
 # page-granular links. Used to prove the v3 -> v4 delta specifically.
@@ -129,3 +138,74 @@ def test_migrate_idempotent_on_v4(tmp_path):
     db.migrate(conn)
     assert db.migrate(conn) == 4  # re-run on current store = no-op, no error
     conn.close()
+
+
+# ------------------------------------------------------------------ CLI write path (Phase 6)
+
+def _cli(args, home, input=None, extra_env=None):
+    env = dict(os.environ)
+    env["HOME"] = str(home)
+    env["USERPROFILE"] = str(home)
+    env.setdefault("IRMINSUL_EMBED_PROVIDER", "fake")  # CLI tests run offline
+    if extra_env:
+        env.update(extra_env)
+    return subprocess.run(
+        [sys.executable, "-m", "irminsul", *args],
+        capture_output=True, text=True, env=env, input=input, cwd=str(ROOT),
+    )
+
+
+def _init_home(tmp_path):
+    home = tmp_path / "h"
+    r = _cli(["init", "--dir", str(tmp_path / "vault"), "--json"], home)
+    assert r.returncode == 0, r.stderr
+    return home
+
+
+def test_put_promotes_alias_and_stores_remainder(tmp_path):
+    home = _init_home(tmp_path)
+    content = (
+        "---\ntype: concept\ncreated_at: 2026-08-20T10:00:00.000Z\n"
+        "captured_at: 2026-08-24T00:00:00.000Z\nstatus: active\ntitle: Alias Probe\n"
+        "---\nbody words")
+    r = _cli(["put", "concepts/alias-probe", "--json"], home, input=content)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert "dropped_keys" not in out                       # D2: gone
+    assert out["created"] == "2026-08-20T10:00:00.000Z"    # promoted from alias
+    fm = out["frontmatter"]
+    assert "created_at" not in fm                           # D1: alias consumed, never echoed
+    assert fm["captured_at"] == "2026-08-24T00:00:00.000Z"  # verbatim
+    assert fm["status"] == "active"
+    # get round-trips the stored remainder
+    g = json.loads(_cli(["get", "concepts/alias-probe", "--json"], home).stdout)
+    assert g["frontmatter"] == fm and "created_at" not in g["frontmatter"]
+
+
+def test_import_reports_frontmatter_per_file_and_removes_dropped(tmp_path):
+    home = _init_home(tmp_path)
+    tree = tmp_path / "tree"
+    (tree / "concepts").mkdir(parents=True)
+    (tree / "concepts" / "a.md").write_text(
+        "---\ntype: concept\ncreated_at: 2026-01-01\ncaptured_via: handoff-plan\n---\nA body",
+        encoding="utf-8")
+    (tree / "concepts" / "b.md").write_text("---\ntype: concept\n---\nB body", encoding="utf-8")
+    r = _cli(["import", str(tree), "--json"], home)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert "dropped" not in out                             # D2: gone
+    fm = out["frontmatter"]
+    assert len(fm) == 1 and fm[0]["file"] == "concepts/a.md"
+    assert "created_at" not in fm[0]["keys"]                # D1: alias consumed
+    assert "captured_via" in fm[0]["keys"]                  # foreign key preserved
+
+
+def test_alias_knobs_empty_means_no_promotion(tmp_path):
+    home = _init_home(tmp_path)
+    content = "---\ncreated_at: 2026-08-20\n---\nbody"
+    r = _cli(["put", "concepts/nopromo", "--json"], home, input=content,
+             extra_env={"IRMINSUL_FRONTMATTER_CREATED_ALIASES": ""})
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert out["created"] != "2026-08-20"                   # no promotion
+    assert out["frontmatter"]["created_at"] == "2026-08-20"  # preserved verbatim anyway

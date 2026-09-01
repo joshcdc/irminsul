@@ -370,24 +370,29 @@ def test_graph_missing_slug_returns_exists_false(tmp_path):
     assert r2.returncode == 1
 
 
-# ------------------------------------------------------------------ frontmatter surfacing (report-only)
+# ------------------------------------------------------------------ frontmatter fidelity (v4)
 
-def test_put_surfaces_dropped_frontmatter_keys(tmp_path):
+def test_put_stores_frontmatter_remainder_v4(tmp_path):
     home, _ = _setup(tmp_path)
     extra = "---\ntype: note\ntitle: T\naliases: [old, x]\nstatus: draft\ncaptured_at: 2026-01-01\n---\n\nbody\n"
     out = json.loads(_cli(["put", "concepts/extra", "--json"], home, input=extra).stdout)
-    assert out["dropped_keys"] == ["aliases", "captured_at", "status"]  # type/title consumed
-    # clean frontmatter -> no dropped_keys key at all (additive-optional, no noise)
+    assert "dropped_keys" not in out  # D2: report-only loss surface removed
+    fm = out["frontmatter"]
+    assert fm["captured_at"] == "2026-01-01" and fm["status"] == "draft"  # verbatim
+    assert "aliases" in fm  # inline list parsed as scalar string (parser ceiling, preserved as-is)
+    assert "type" not in fm and "title" not in fm  # consumed keys excluded
+    # clean frontmatter -> no frontmatter key at all (additive-optional, no noise)
     clean = json.loads(_cli(["put", "concepts/clean", "--json"], home,
                             input="---\ntype: project\ntags:\n  - x\n---\n\nbody\n").stdout)
-    assert "dropped_keys" not in clean
+    assert "frontmatter" not in clean
 
 
-def test_import_surfaces_dropped_frontmatter_keys(tmp_path):
+def test_import_reports_frontmatter_remainder_v4(tmp_path):
     home, _ = _setup(tmp_path)
     td = tmp_path / "tree"
     (td / "concepts").mkdir(parents=True)
     (td / "concepts" / "a.md").write_text(
         "---\ntags:\n  - x\naliases: [y]\n---\n\nhello\n", encoding="utf-8")
     out = json.loads(_cli(["import", str(td), "--json"], home).stdout)
-    assert out["dropped"] == [{"file": "concepts/a.md", "keys": ["aliases"]}]
+    assert "dropped" not in out  # D2
+    assert out["frontmatter"] == [{"file": "concepts/a.md", "keys": ["aliases"]}]

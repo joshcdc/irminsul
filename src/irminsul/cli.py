@@ -394,6 +394,10 @@ def put(
             f"split it or raise the cap (env IRMINSUL_PUT_MAX_CHARS)"
         )
     meta, body = kbio.parse_frontmatter(content)
+    part = kbio.split_meta(
+        meta,
+        cfg.resolve("frontmatter.created_aliases"),
+        cfg.resolve("frontmatter.updated_aliases"))
     allowed = cfg.resolve("namespace.allow")
     try:
         pages.validate_slug(slug)
@@ -406,12 +410,13 @@ def put(
         report = {}
         page_id = pages.upsert_page(
             conn, slug, body,
-            type=meta.get("type", "note"),
-            title=meta.get("title"),
-            created=meta.get("created"),
-            updated=meta.get("updated"),
-            tags=meta.get("tags") or [],
-            links=kbio.coerce_list(meta.get("links")),
+            type=part["type"],
+            title=part["title"],
+            created=part["created"],
+            updated=part["updated"],
+            tags=part["tags"],
+            links=kbio.coerce_list(part["links"]),
+            frontmatter=part["frontmatter"],
             report=report,
             chunk_size=int(cfg.resolve("chunk.size")),
             chunk_overlap=int(cfg.resolve("chunk.overlap")),
@@ -441,9 +446,8 @@ def put(
         out["embed_error"] = embed_error
     if invalid_links:
         out["invalid_links"] = invalid_links  # report-only: link targets rejected
-    dropped = sorted(set(meta) - kbio.FRONTMATTER_KEYS)
-    if dropped:
-        out["dropped_keys"] = dropped  # report-only, never stored
+    if part["frontmatter"]:
+        out["frontmatter"] = part["frontmatter"]  # preserved verbatim (v4)
     emit(out, as_json)
 
 
@@ -456,6 +460,10 @@ def get(slug: str = typer.Argument(...), as_json: bool = typer.Option(False, "--
         raise UsageError(f"page not found: {slug}")
     obj = dict(row)
     obj["content"] = obj.pop("content_md", "")
+    if obj.get("frontmatter"):
+        obj["frontmatter"] = json.loads(obj["frontmatter"])  # stored JSON -> dict (v4)
+    else:
+        obj.pop("frontmatter", None)  # additive-quiet: absent when empty
     if as_json:
         emit(obj, True)
     else:
@@ -582,7 +590,9 @@ def import_cmd(
     with _store() as conn:
         res = kbio.import_dir(
             conn, dir, allowed=allowed, dry_run=dry_run,
-            max_file_bytes=int(cfg.resolve("import.max_file_bytes")))
+            max_file_bytes=int(cfg.resolve("import.max_file_bytes")),
+            created_aliases=cfg.resolve("frontmatter.created_aliases"),
+            updated_aliases=cfg.resolve("frontmatter.updated_aliases"))
     emit({"ok": True, "dry_run": dry_run, **res}, as_json)
 
 
