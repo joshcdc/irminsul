@@ -1,8 +1,10 @@
 # Phase 6 — v4 Frontmatter Fidelity + Contract-Regression + Knowledge Bar (Spec, changelog-ready)
 
-Status: **LOCKED (2026-08-31)** — build spec. Decisions D1/D2 ratified this session.
-Pre-build design record, same shape as `docs/phase3-graph-writer.md` / `docs/phase5-security-ux.md`;
-re-stamp SHIPPED on completion and supersede by a plan-changelog entry.
+Status: **SHIPPED (2026-08-31)** — all 13 verify gates green (91 pytest incl. the byte-stable
+contract-regression fixture; gate-11 `--json` loop over all 21 commands live-clean on a fresh v4
+store). Superseded-on-ship by the plan-changelog entry; kept as the design record. Scope shipped in
+commits `d71f84a` (schema v4), `8cb7fbe` (write path), `b402838` (export determinism), `6995b0b`
+(contract/self-description), `f5e6799` (contract-regression fixture) + `docs/phase6-knowledge-bar.md`.
 
 Approved scope: v4 `pages.frontmatter` JSON column + alias-promotion knobs + **dropped-keys
 removal** + full-suite + contract-regression fixture + knowledge-bar doc = the **hard cutover gate**
@@ -175,3 +177,24 @@ construction."*
 4. Verify: doctor green, search/`graph` spot-checks, knowledge bar PASSED (gbrain stays live until
    this passes).
 5. Stand gbrain down. Cutover, not parallel run.
+
+## 10. Ship verification (2026-08-31)
+
+| gate | result |
+|---|---|
+| 1 fresh init v4 | test ✓ |
+| 2 v3→v4 populated, no re-embed | test ✓ (aditive ADD COLUMN proven, no vec0 DROP) |
+| 3 import promotion/consume/remainder + per-file list | tests + fixture ✓ |
+| 4 put: no dropped_keys, frontmatter | tests + fixture ✓ |
+| 5 get: frontmatter, absent-when-none | tests + fixture ✓ |
+| 6 export→import→export byte-fixpoint | test ✓ |
+| 7 source key-order determinism | test ✓ |
+| 8 alias knobs resolution (env/empty) | test ✓ |
+| 9 real date never replaced by now | design + existing first-write-wins tests ✓ |
+| 10 self-description matches shapes | live `schema put --json` ✓ |
+| 11 `--json` loop, every command | live 21 commands exit 0 + parseable ✓ |
+| 12 vault scan | 159 md, no alias collision; `date:` only in handoffs/writing ✓ |
+| 13 fixture byte-stable across runs | verified x2 ✓ |
+
+Numbers: **91 pytest green**; tree clean; vault harvest preserved verbatim: `captured_at` 124,
+`captured_via` 125, `validate` 137, `status` 13, `source_kind` 12, `ingested_*` 12.
