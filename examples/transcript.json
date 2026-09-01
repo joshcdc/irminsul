@@ -1,0 +1,116 @@
+{
+  "steps": [
+    {
+      "name": "stats",
+      "cmd": [
+        "stats",
+        "--json"
+      ],
+      "stdout": "{\n  \"ok\": true,\n  \"pages\": 0,\n  \"active\": 0,\n  \"deleted\": 0,\n  \"chunks\": 0,\n  \"tags\": 0\n}\n"
+    },
+    {
+      "name": "import",
+      "cmd": [
+        "import",
+        "C:\\Users\\Joshua Chung\\projects\\irminsul\\examples\\seed-tree",
+        "--json"
+      ],
+      "stdout": "{\n  \"ok\": true,\n  \"dry_run\": false,\n  \"imported\": 4,\n  \"skipped\": 0,\n  \"errors\": [],\n  \"frontmatter\": [\n    {\n      \"file\": \"concepts/alpha.md\",\n      \"keys\": [\n        \"captured_at\",\n        \"captured_via\",\n        \"status\"\n      ]\n    },\n    {\n      \"file\": \"concepts/beta.md\",\n      \"keys\": [\n        \"captured_via\"\n      ]\n    },\n    {\n      \"file\": \"research/zeta-notes.md\",\n      \"keys\": [\n        \"source_kind\"\n      ]\n    }\n  ]\n}\n"
+    },
+    {
+      "name": "import-idempotent",
+      "cmd": [
+        "import",
+        "C:\\Users\\Joshua Chung\\projects\\irminsul\\examples\\seed-tree",
+        "--json"
+      ],
+      "stdout": "{\n  \"ok\": true,\n  \"dry_run\": false,\n  \"imported\": 4,\n  \"skipped\": 0,\n  \"errors\": [],\n  \"frontmatter\": [\n    {\n      \"file\": \"concepts/alpha.md\",\n      \"keys\": [\n        \"captured_at\",\n        \"captured_via\",\n        \"status\"\n      ]\n    },\n    {\n      \"file\": \"concepts/beta.md\",\n      \"keys\": [\n        \"captured_via\"\n      ]\n    },\n    {\n      \"file\": \"research/zeta-notes.md\",\n      \"keys\": [\n        \"source_kind\"\n      ]\n    }\n  ]\n}\n"
+    },
+    {
+      "name": "put-foreign",
+      "cmd": [
+        "put",
+        "concepts/delta",
+        "--json"
+      ],
+      "stdout": "{\n  \"ok\": true,\n  \"slug\": \"concepts/delta\",\n  \"page_id\": 5,\n  \"changed\": \"created\",\n  \"chunks\": 1,\n  \"embedded\": 1,\n  \"type\": \"concept\",\n  \"title\": \"Delta\",\n  \"created\": \"2026-08-07T00:00:00.000Z\",\n  \"updated\": \"2026-08-07T00:00:00.000Z\",\n  \"frontmatter\": {\n    \"captured_at\": \"2026-08-24T00:00:00.000Z\",\n    \"custom_note\": \"hello\"\n  }\n}\n"
+    },
+    {
+      "name": "get-alpha",
+      "cmd": [
+        "get",
+        "concepts/alpha",
+        "--json"
+      ],
+      "stdout": "{\n  \"id\": 1,\n  \"slug\": \"concepts/alpha\",\n  \"type\": \"concept\",\n  \"title\": \"Alpha\",\n  \"created\": \"2026-08-01T00:00:00.000Z\",\n  \"updated\": \"2026-08-02T00:00:00.000Z\",\n  \"deleted_at\": null,\n  \"frontmatter\": {\n    \"captured_at\": \"2026-08-24T00:00:00.000Z\",\n    \"captured_via\": \"handoff-plan\",\n    \"status\": \"active\"\n  },\n  \"content\": \"Alpha is the seed page about retrieval. See [[concepts/beta]] and [[research/zeta-notes]].\"\n}\n"
+    },
+    {
+      "name": "get-delta",
+      "cmd": [
+        "get",
+        "concepts/delta",
+        "--json"
+      ],
+      "stdout": "{\n  \"id\": 5,\n  \"slug\": \"concepts/delta\",\n  \"type\": \"concept\",\n  \"title\": \"Delta\",\n  \"created\": \"2026-08-07T00:00:00.000Z\",\n  \"updated\": \"2026-08-07T00:00:00.000Z\",\n  \"deleted_at\": null,\n  \"frontmatter\": {\n    \"captured_at\": \"2026-08-24T00:00:00.000Z\",\n    \"custom_note\": \"hello\"\n  },\n  \"content\": \"Delta page with a custom foreign key.\"\n}\n"
+    },
+    {
+      "name": "list",
+      "cmd": [
+        "list",
+        "--json"
+      ],
+      "stdout": "{\n  \"items\": [\n    {\n      \"slug\": \"concepts/alpha\",\n      \"type\": \"concept\",\n      \"title\": \"Alpha\",\n      \"updated\": \"2026-08-02T00:00:00.000Z\",\n      \"deleted_at\": null\n    },\n    {\n      \"slug\": \"concepts/beta\",\n      \"type\": \"concept\",\n      \"title\": \"Beta\",\n      \"updated\": \"2026-08-04T00:00:00.000Z\",\n      \"deleted_at\": null\n    },\n    {\n      \"slug\": \"concepts/delta\",\n      \"type\": \"concept\",\n      \"title\": \"Delta\",\n      \"updated\": \"2026-08-07T00:00:00.000Z\",\n      \"deleted_at\": null\n    },\n    {\n      \"slug\": \"concepts/gamma\",\n      \"type\": \"note\",\n      \"title\": \"Gamma\",\n      \"updated\": \"2026-08-05T00:00:00.000Z\",\n      \"deleted_at\": null\n    },\n    {\n      \"slug\": \"research/zeta-notes\",\n      \"type\": \"research\",\n      \"title\": \"Zeta notes\",\n      \"updated\": \"2026-08-06T00:00:00.000Z\",\n      \"deleted_at\": null\n    }\n  ],\n  \"count\": 5\n}\n"
+    },
+    {
+      "name": "graph-alpha",
+      "cmd": [
+        "graph",
+        "concepts/alpha",
+        "--json"
+      ],
+      "stdout": "{\n  \"slug\": \"concepts/alpha\",\n  \"exists\": true,\n  \"outgoing\": [\n    {\n      \"dst_slug\": \"concepts/beta\",\n      \"kind\": \"wikilink\",\n      \"via\": [\n        \"body\"\n      ]\n    },\n    {\n      \"dst_slug\": \"research/zeta-notes\",\n      \"kind\": \"wikilink\",\n      \"via\": [\n        \"body\"\n      ]\n    }\n  ],\n  \"incoming\": [\n    {\n      \"src_slug\": \"research/zeta-notes\"\n    }\n  ]\n}\n"
+    },
+    {
+      "name": "doctor",
+      "cmd": [
+        "doctor",
+        "--json"
+      ],
+      "stdout": "{\n  \"ok\": true,\n  \"checks\": {\n    \"config\": true,\n    \"repo_path_exists\": true,\n    \"db_path_exists\": true,\n    \"vec0_loaded\": true,\n    \"schema_version\": 4,\n    \"schema_ok\": true,\n    \"fts5\": true,\n    \"vec0_table\": true,\n    \"dup_slugs\": 0,\n    \"stale_embeds\": 4,\n    \"stale_fts\": 0,\n    \"dangling_links\": 0\n  }\n}\n"
+    },
+    {
+      "name": "migrate",
+      "cmd": [
+        "migrate",
+        "--json"
+      ],
+      "stdout": "{\n  \"ok\": true,\n  \"from\": 4,\n  \"to\": 4,\n  \"upgraded\": false,\n  \"schema_version\": 4\n}\n"
+    },
+    {
+      "name": "search",
+      "cmd": [
+        "search",
+        "alpha",
+        "--json"
+      ],
+      "stdout": "{\n  \"ok\": true,\n  \"query\": \"alpha\",\n  \"count\": 3,\n  \"leg\": \"hybrid\",\n  \"results\": [\n    {\n      \"chunk_id\": 8,\n      \"slug\": \"research/zeta-notes\",\n      \"title\": \"Zeta notes\",\n      \"type\": \"research\",\n      \"score\": 0.016393,\n      \"excerpt\": \"Zeta notes reference [[concepts/alpha]] from the research namespace.\"\n    },\n    {\n      \"chunk_id\": 9,\n      \"slug\": \"concepts/delta\",\n      \"title\": \"Delta\",\n      \"type\": \"concept\",\n      \"score\": 0.016393,\n      \"excerpt\": \"Delta page with a custom foreign key.\"\n    },\n    {\n      \"chunk_id\": 5,\n      \"slug\": \"concepts/alpha\",\n      \"title\": \"Alpha\",\n      \"type\": \"concept\",\n      \"score\": 0.016129,\n      \"excerpt\": \"Alpha is the seed page about retrieval. See [[concepts/beta]] and [[research/zeta-notes]].\"\n    }\n  ]\n}\n"
+    },
+    {
+      "name": "prune",
+      "cmd": [
+        "prune",
+        "--older-than",
+        "0",
+        "--json"
+      ],
+      "stdout": "{\n  \"ok\": true,\n  \"pruned\": 0,\n  \"older_than_hours\": 0.0\n}\n"
+    }
+  ],
+  "exported": {
+    "concepts\\alpha.md": "---\ntype: concept\ntitle: Alpha\ncreated: 2026-08-01T00:00:00.000Z\nupdated: 2026-08-02T00:00:00.000Z\ntags:\n  - core\ncaptured_at: 2026-08-24T00:00:00.000Z\ncaptured_via: handoff-plan\nstatus: active\n---\n\nAlpha is the seed page about retrieval. See [[concepts/beta]] and [[research/zeta-notes]].",
+    "concepts\\beta.md": "---\ntype: concept\ntitle: Beta\ncreated: 2026-08-03T00:00:00.000Z\nupdated: 2026-08-04T00:00:00.000Z\ntags:\n  - alias\n  - test\ncaptured_via: import-test\n---\n\nBeta promotes its date aliases into typed columns.",
+    "concepts\\delta.md": "---\ntype: concept\ntitle: Delta\ncreated: 2026-08-07T00:00:00.000Z\nupdated: 2026-08-07T00:00:00.000Z\ncaptured_at: 2026-08-24T00:00:00.000Z\ncustom_note: hello\n---\n\nDelta page with a custom foreign key.",
+    "concepts\\gamma.md": "---\ntype: note\ntitle: Gamma\ncreated: 2026-08-05T00:00:00.000Z\nupdated: 2026-08-05T00:00:00.000Z\n---\n\nClean minimal page, no foreign keys.",
+    "research\\zeta-notes.md": "---\ntype: research\ntitle: Zeta notes\ncreated: 2026-08-06T00:00:00.000Z\nupdated: 2026-08-06T00:00:00.000Z\nsource_kind: paper\n---\n\nZeta notes reference [[concepts/alpha]] from the research namespace."
+  }
+}
