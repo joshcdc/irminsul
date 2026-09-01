@@ -31,9 +31,9 @@ ref). Order is **5 → 6 → cutover**; Phase 4 `rag` is optional and independen
    Replacements:
    - `put` output: `dropped_keys` **removed**; gains additive `frontmatter` (the stored remainder
      object for the written page, absent when empty).
-   - `import` output: `dropped` **removed**; gains additive `frontmatter_pages` (int — count of files
-     whose stored remainder was non-empty; one aggregate, no per-file list; real consumer = cutover
-     dry-run gate).
+   - `import` output: `dropped` **removed**; gains additive `frontmatter` (**per-file remainder
+     list** `[{file, keys}]`, present only when non-empty — ratified 2026-08-31; real consumer =
+     cutover dry-run audit, full per-file visibility via `--dry-run`).
    - `get` output: gains additive `frontmatter` (the stored remainder object, absent when empty) —
      flows automatically since `get` emits `dict(row)`.
    - `export` output: unchanged (`{ok, exported, dir}`) — the remainder travels inside the files.
@@ -81,7 +81,7 @@ stays `{type, title, created, updated, tags, links}` (unchanged — no per-key w
 |---|---|---|
 | `put` | `…, dropped_keys?` | remove `dropped_keys`; add `frontmatter?` (remainder object, absent when empty) |
 | `get` | `{slug, type, title, created, updated, deleted_at, content}` | add `frontmatter?` (remainder object, absent when empty) |
-| `import` | `…, dropped?` | remove `dropped`; add `frontmatter_pages` (int, present only when > 0) |
+| `import` | `…, dropped?` | remove `dropped`; add `frontmatter` (`[{file, keys}]` remainder list, present only when non-empty) |
 | `export` | `{ok, exported, dir}` | unchanged (remainder emitted into files, §4) |
 
 - `CONTRACT.md` command table updated in the same change; `help`/`schema <cmd>` self-description
@@ -119,7 +119,7 @@ stays `{type, title, created, updated, tags, links}` (unchanged — no per-key w
    (assert `stale_embeds` unchanged), doctor green.
 3. Import a file with `created_at` + `captured_at` + `status` frontmatter → `created` promoted from
    `created_at`; `created_at` NOT in stored `frontmatter` (D1 consume); `captured_at`/`status`
-   present verbatim; `frontmatter_pages` counts it.
+   present verbatim; output `frontmatter` includes that file with its preserved keys.
 4. `put` (stdin + `--file`) with unknown frontmatter keys → output has NO `dropped_keys`, HAS
    `frontmatter`; value round-trips via `get`.
 5. `get` returns stored `frontmatter` when present; absent when none (additive-quiet).
