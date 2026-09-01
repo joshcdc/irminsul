@@ -1,4 +1,4 @@
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
 
 -- pages: slug-keyed identity, mirrors gbrain page model
 create table pages (
@@ -9,7 +9,8 @@ create table pages (
   created text not null default (datetime('now')),
   updated text not null default (datetime('now')),
   deleted_at text,                    -- soft delete (recoverable window)
-  content_md text not null
+  content_md text not null,
+  frontmatter text                     -- v4 (Phase 6): JSON remainder of non-consumed frontmatter keys, verbatim (sort_keys); NULL when none
 );
 
 -- chunks: content split for embedding/search

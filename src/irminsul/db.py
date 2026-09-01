@@ -16,7 +16,7 @@ import sqlite3
 from pathlib import Path
 from typing import Optional, Tuple
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 EMBED_MODEL = "voyage-4-large"  # provider switch 2026-08-25 (ZeroEntropy sunset 09-04)
 
 # Incremental migrations: {target_version: SQL delta}. Applied when a store
@@ -56,6 +56,12 @@ CREATE TABLE links (
   via text not null default 'body',
   primary key (src_page_id, dst_slug, kind)
 );
+""",
+    4: """
+-- v3 -> v4 (Phase 6, 2026-08-31): ADDITIVE pages.frontmatter JSON column (fidelity).
+-- ALTER TABLE ADD COLUMN - no vec0 touch, no data rewrite -> NO re-embed event.
+-- The frontmatter remainder of non-consumed keys lives here verbatim (JSON, sort_keys).
+ALTER TABLE pages ADD COLUMN frontmatter text;
 """,
 }
 

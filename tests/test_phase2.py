@@ -52,8 +52,8 @@ def test_migrate_v1_to_v2_preserves_data_and_lives_fts(tmp_path):
     conn.commit()
 
     v = db.migrate(conn)
-    assert v == 3
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert v == 4
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
 
     # vec0 recreated at 1024
     sql = conn.execute(
@@ -72,7 +72,7 @@ def test_migrate_v1_to_v2_preserves_data_and_lives_fts(tmp_path):
 
     # meta stamped to the new model
     meta = {r["k"]: r["v"] for r in conn.execute("SELECT k, v FROM meta")}
-    assert meta["schema_version"] == "3" and meta["embed_model"] == "voyage-4-large"
+    assert meta["schema_version"] == "4" and meta["embed_model"] == "voyage-4-large"
     conn.close()
 
 
@@ -189,14 +189,14 @@ def test_migrate_command_upgrades_and_idempotent(tmp_path):
     r = _cli(["migrate", "--json"], home)
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout)
-    assert out["from"] == 1 and out["to"] == 3 and out["upgraded"] is True
+    assert out["from"] == 1 and out["to"] == 4 and out["upgraded"] is True
     # idempotent: no-op on an already-current store
     r2 = _cli(["migrate", "--json"], home)
     assert r2.returncode == 0, r2.stderr
     out2 = json.loads(r2.stdout)
-    assert out2["from"] == 3 and out2["to"] == 3 and out2["upgraded"] is False
+    assert out2["from"] == 4 and out2["to"] == 4 and out2["upgraded"] is False
     conn = db.connect(dbp)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
     conn.close()
 
 
@@ -217,7 +217,7 @@ def test_doctor_reports_stale_then_fix_heals(tmp_path):
     assert r2.returncode == 0, r2.stderr
     out2 = json.loads(r2.stdout)
     assert out2["ok"] is True and out2["migrated"] is True
-    assert out2["checks"]["schema_version"] == 3 and out2["checks"]["schema_ok"] is True
+    assert out2["checks"]["schema_version"] == 4 and out2["checks"]["schema_ok"] is True
     assert "remedy" not in out2
     # second --fix is a no-op
     r3 = _cli(["doctor", "--fix", "--json"], home)
