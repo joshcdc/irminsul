@@ -105,7 +105,14 @@ def _parse_block(lines) -> dict:
     return meta
 
 
-def build_frontmatter(type="note", title=None, created=None, updated=None, tags=()) -> str:
+def build_frontmatter(type="note", title=None, created=None, updated=None, tags=(),
+                      frontmatter=None) -> str:
+    """Canonical block (type/title/created/updated/tags) + the v4 remainder.
+
+    Remainder flattened to parser fidelity (scalars `k: v`, lists `- item`) in
+    SORTED-key order. D1: promoted aliases never appear here (consumed) — export
+    is byte-stable by construction; key order in the source file cannot leak.
+    """
     lines = ["---", f"type: {type or 'note'}"]
     if title:
         lines.append(f"title: {title}")
@@ -115,6 +122,13 @@ def build_frontmatter(type="note", title=None, created=None, updated=None, tags=
     if tags:
         lines.append("tags:")
         lines.extend(f"  - {t}" for t in tags)
+    for k in sorted(frontmatter or {}):
+        v = frontmatter[k]
+        if isinstance(v, list):
+            lines.append(f"{k}:")
+            lines.extend(f"  - {x}" for x in v)
+        else:
+            lines.append(f"{k}: {v}")
     lines.append("---")
     return "\n".join(lines) + "\n\n"
 
@@ -212,18 +226,21 @@ def export_dir(conn, out_dir: str) -> dict:
     out_r.mkdir(parents=True, exist_ok=True)
     n = 0
     rows = conn.execute(
-        "SELECT id, slug, type, title, created, updated, content_md FROM pages"
+        "SELECT id, slug, type, title, created, updated, content_md, frontmatter FROM pages"
         " WHERE deleted_at IS NULL ORDER BY slug"
     ).fetchall()
     for row in rows:
         raw_dest = out_r / Path(str(row["slug"]).replace("/", os.sep) + ".md")
         dest = ensure_under_root(raw_dest, out_r)  # reject .. escape + planted junction
         dest.parent.mkdir(parents=True, exist_ok=True)
-        fm = build_frontmatter(
+        fm_raw = row["frontmatter"]
+        fm = json.loads(fm_raw) if fm_raw else None
+        text = build_frontmatter(
             type=row["type"], title=row["title"],
             created=row["created"], updated=row["updated"],
             tags=pages.tags_for(conn, row["id"]),
+            frontmatter=fm,
         )
-        dest.write_text(fm + (row["content_md"] or ""), encoding="utf-8")
+        dest.write_text(text + (row["content_md"] or ""), encoding="utf-8")
         n += 1
     return {"exported": n, "dir": str(out)}

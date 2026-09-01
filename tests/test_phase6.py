@@ -209,3 +209,48 @@ def test_alias_knobs_empty_means_no_promotion(tmp_path):
     out = json.loads(r.stdout)
     assert out["created"] != "2026-08-20"                   # no promotion
     assert out["frontmatter"]["created_at"] == "2026-08-20"  # preserved verbatim anyway
+
+
+# ------------------------------------------------------------- export determinism (gates 6-7)
+
+def test_export_reemits_remainder_and_import_is_fixpoint(tmp_path):
+    home = _init_home(tmp_path)
+    content = ("---\ntype: concept\ncaptured_at: 2026-08-24T00:00:00.000Z\n"
+               "status: active\ncaptured_via: handoff-plan\ntags:\n  - x\n---\nbody words")
+    r = _cli(["put", "concepts/fixpt", "--json"], home, input=content)
+    assert r.returncode == 0, r.stderr
+    out1 = tmp_path / "out1"
+    assert _cli(["export", "--dir", str(out1), "--json"], home).returncode == 0
+    f1 = (out1 / "concepts" / "fixpt.md").read_text(encoding="utf-8")
+    assert "captured_at: 2026-08-24T00:00:00.000Z" in f1
+    assert "status: active" in f1
+    assert "captured_via: handoff-plan" in f1
+    # re-import from the exported file -> second export is byte-identical (fixpoint)
+    assert _cli(["import", str(out1), "--json"], home).returncode == 0
+    out2 = tmp_path / "out2"
+    assert _cli(["export", "--dir", str(out2), "--json"], home).returncode == 0
+    f2 = (out2 / "concepts" / "fixpt.md").read_text(encoding="utf-8")
+    assert f1 == f2  # export -> import -> export is a byte fixpoint, foreign keys included
+
+
+def test_export_bytes_independent_of_source_key_order(tmp_path):
+    home = _init_home(tmp_path)
+    shuffled = ("---\ntype: concept\ncreated: 2026-08-01T00:00:00.000Z\n"
+                "updated: 2026-08-02T00:00:00.000Z\nstatus: active\n"
+                "captured_at: 2026-08-24T00:00:00.000Z\ncaptured_via: handoff-plan\n---\nbody")
+    canonical = ("---\ntype: concept\ncaptured_at: 2026-08-24T00:00:00.000Z\n"
+                 "captured_via: handoff-plan\nstatus: active\n"
+                 "created: 2026-08-01T00:00:00.000Z\nupdated: 2026-08-02T00:00:00.000Z\n---\nbody")
+    for i, text in enumerate((shuffled, canonical)):
+        r = _cli(["put", f"concepts/det{i}", "--json"], home, input=text)
+        assert r.returncode == 0, r.stderr
+    d = tmp_path / "det"
+    assert _cli(["export", "--dir", str(d), "--json"], home).returncode == 0
+
+    def fm_block(path):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        return "\n".join(lines[1:lines.index("---")])
+
+    b1 = fm_block(d / "concepts" / "det0.md")
+    b2 = fm_block(d / "concepts" / "det1.md")
+    assert b1 == b2  # same remainder, different source order -> identical canonical+remainder bytes
