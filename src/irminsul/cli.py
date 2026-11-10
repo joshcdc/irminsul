@@ -849,6 +849,7 @@ def _specs() -> dict:
                     "exit_codes": codes, "status": "implemented", "rootless": False},
         "import": {"args": ["<dir>", "--dry-run", "--json"],
                    "output": {"ok": True, "dry_run": "bool", "imported": "int",
+                              "unchanged": "int — files whose page state was byte-identical; skipped WITHOUT re-chunking (a re-chunk would wipe the page's embeddings)",
                               "skipped": "int", "errors": [{"file", "error"}],
                               "frontmatter": "[{file, keys}] per-file remainder preserved verbatim (v4; only when non-empty)",
                               "invalid_links": "[{file, targets}] (only when non-empty; report-only)"},

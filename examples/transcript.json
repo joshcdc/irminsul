@@ -15,7 +15,7 @@
         "C:\\Users\\Joshua Chung\\projects\\irminsul\\examples\\seed-tree",
         "--json"
       ],
-      "stdout": "{\n  \"ok\": true,\n  \"dry_run\": false,\n  \"imported\": 4,\n  \"skipped\": 0,\n  \"errors\": [],\n  \"frontmatter\": [\n    {\n      \"file\": \"concepts/alpha.md\",\n      \"keys\": [\n        \"captured_at\",\n        \"captured_via\",\n        \"status\"\n      ]\n    },\n    {\n      \"file\": \"concepts/beta.md\",\n      \"keys\": [\n        \"captured_via\"\n      ]\n    },\n    {\n      \"file\": \"research/zeta-notes.md\",\n      \"keys\": [\n        \"source_kind\"\n      ]\n    }\n  ]\n}\n"
+      "stdout": "{\n  \"ok\": true,\n  \"dry_run\": false,\n  \"imported\": 4,\n  \"unchanged\": 0,\n  \"skipped\": 0,\n  \"errors\": [],\n  \"frontmatter\": [\n    {\n      \"file\": \"concepts/alpha.md\",\n      \"keys\": [\n        \"captured_at\",\n        \"captured_via\",\n        \"status\"\n      ]\n    },\n    {\n      \"file\": \"concepts/beta.md\",\n      \"keys\": [\n        \"captured_via\"\n      ]\n    },\n    {\n      \"file\": \"research/zeta-notes.md\",\n      \"keys\": [\n        \"source_kind\"\n      ]\n    }\n  ]\n}\n"
     },
     {
       "name": "import-idempotent",
@@ -24,7 +24,7 @@
         "C:\\Users\\Joshua Chung\\projects\\irminsul\\examples\\seed-tree",
         "--json"
       ],
-      "stdout": "{\n  \"ok\": true,\n  \"dry_run\": false,\n  \"imported\": 4,\n  \"skipped\": 0,\n  \"errors\": [],\n  \"frontmatter\": [\n    {\n      \"file\": \"concepts/alpha.md\",\n      \"keys\": [\n        \"captured_at\",\n        \"captured_via\",\n        \"status\"\n      ]\n    },\n    {\n      \"file\": \"concepts/beta.md\",\n      \"keys\": [\n        \"captured_via\"\n      ]\n    },\n    {\n      \"file\": \"research/zeta-notes.md\",\n      \"keys\": [\n        \"source_kind\"\n      ]\n    }\n  ]\n}\n"
+      "stdout": "{\n  \"ok\": true,\n  \"dry_run\": false,\n  \"imported\": 0,\n  \"unchanged\": 4,\n  \"skipped\": 0,\n  \"errors\": [],\n  \"frontmatter\": [\n    {\n      \"file\": \"concepts/alpha.md\",\n      \"keys\": [\n        \"captured_at\",\n        \"captured_via\",\n        \"status\"\n      ]\n    },\n    {\n      \"file\": \"concepts/beta.md\",\n      \"keys\": [\n        \"captured_via\"\n      ]\n    },\n    {\n      \"file\": \"research/zeta-notes.md\",\n      \"keys\": [\n        \"source_kind\"\n      ]\n    }\n  ]\n}\n"
     },
     {
       "name": "put-foreign",
@@ -93,7 +93,7 @@
         "alpha",
         "--json"
       ],
-      "stdout": "{\n  \"ok\": true,\n  \"query\": \"alpha\",\n  \"count\": 3,\n  \"leg\": \"hybrid\",\n  \"results\": [\n    {\n      \"chunk_id\": 8,\n      \"slug\": \"research/zeta-notes\",\n      \"title\": \"Zeta notes\",\n      \"type\": \"research\",\n      \"score\": 0.016393,\n      \"excerpt\": \"Zeta notes reference [[concepts/alpha]] from the research namespace.\"\n    },\n    {\n      \"chunk_id\": 9,\n      \"slug\": \"concepts/delta\",\n      \"title\": \"Delta\",\n      \"type\": \"concept\",\n      \"score\": 0.016393,\n      \"excerpt\": \"Delta page with a custom foreign key.\"\n    },\n    {\n      \"chunk_id\": 5,\n      \"slug\": \"concepts/alpha\",\n      \"title\": \"Alpha\",\n      \"type\": \"concept\",\n      \"score\": 0.016129,\n      \"excerpt\": \"Alpha is the seed page about retrieval. See [[concepts/beta]] and [[research/zeta-notes]].\"\n    }\n  ]\n}\n"
+      "stdout": "{\n  \"ok\": true,\n  \"query\": \"alpha\",\n  \"count\": 3,\n  \"leg\": \"hybrid\",\n  \"results\": [\n    {\n      \"chunk_id\": 4,\n      \"slug\": \"research/zeta-notes\",\n      \"title\": \"Zeta notes\",\n      \"type\": \"research\",\n      \"score\": 0.016393,\n      \"excerpt\": \"Zeta notes reference [[concepts/alpha]] from the research namespace.\"\n    },\n    {\n      \"chunk_id\": 5,\n      \"slug\": \"concepts/delta\",\n      \"title\": \"Delta\",\n      \"type\": \"concept\",\n      \"score\": 0.016393,\n      \"excerpt\": \"Delta page with a custom foreign key.\"\n    },\n    {\n      \"chunk_id\": 1,\n      \"slug\": \"concepts/alpha\",\n      \"title\": \"Alpha\",\n      \"type\": \"concept\",\n      \"score\": 0.016129,\n      \"excerpt\": \"Alpha is the seed page about retrieval. See [[concepts/beta]] and [[research/zeta-notes]].\"\n    }\n  ]\n}\n"
     },
     {
       "name": "prune",

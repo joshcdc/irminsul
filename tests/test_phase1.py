@@ -175,6 +175,35 @@ def test_export_import_roundtrip_idempotent(tmp_path):
     assert s1["pages"] == 2 and s2["pages"] == 2  # delta 0 on re-import
 
 
+def test_reimport_unchanged_preserves_chunks_and_embeddings(tmp_path):
+    """A no-op re-import must NOT re-chunk: upsert_page always rebuilds chunks
+    (delete + insert with embed_model NULL), which would wipe every vec0
+    embedding on the page and force a paid re-embed on every nightly run."""
+    import sqlite3
+
+    home, root = _setup(tmp_path)
+    src = tmp_path / "src"
+    (src / "concepts").mkdir(parents=True)
+    (src / "concepts" / "a.md").write_text(
+        "---\ntype: concept\ntitle: A\n---\n\n# A\nbody text\n", encoding="utf-8")
+
+    out1 = json.loads(_cli(["import", str(src), "--json"], home).stdout)
+    assert out1["imported"] == 1 and out1["unchanged"] == 0
+
+    conn = sqlite3.connect(str(home / ".irminsul" / "irminsul.db"))
+    before = [r[0] for r in conn.execute("SELECT id FROM chunks ORDER BY id")]
+    conn.execute("UPDATE chunks SET embed_model = 'test-model'")  # as `embed` would
+    conn.commit()
+
+    out2 = json.loads(_cli(["import", str(src), "--json"], home).stdout)
+    assert out2["imported"] == 0 and out2["unchanged"] == 1
+
+    after = [r[0] for r in conn.execute("SELECT id FROM chunks ORDER BY id")]
+    assert after == before  # same rows, not rebuilt
+    assert conn.execute("SELECT count(*) FROM chunks WHERE embed_model IS NULL").fetchone()[0] == 0
+    conn.close()
+
+
 def test_import_skips_non_allowlisted(tmp_path):
     home, root = _setup(tmp_path)
     src = tmp_path / "src"

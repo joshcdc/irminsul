@@ -137,6 +137,45 @@ def slug_from_rel(rel: Path) -> str:
     return str(rel).replace("\\", "/")[:-3] if str(rel).endswith(".md") else str(rel).replace("\\", "/")
 
 
+def _incoming_unchanged(conn, row, *, body, type_, title, updated, tags, links,
+                        frontmatter) -> bool:
+    """True when re-importing this file would write byte-identical page state.
+
+    WHY this matters: `upsert_page` ALWAYS rebuilds chunks (`_replace_chunks`
+    deletes the old rows + their vec0 embeddings and reinserts with
+    `embed_model NULL`). Importing an unchanged file therefore invalidates
+    every chunk vector on the page and forces a paid re-embed. Without this
+    guard a nightly `import <vault>` burns a full-vault embed every run.
+
+    `updated` is honored as a metadata-only bump: an explicit NEWER `updated`
+    from the file counts as a change (never-rewind guard still applies).
+    """
+    if row["deleted_at"]:
+        return False  # revive must run
+    if (row["content_md"] or "") != (body or ""):
+        return False
+    if (row["type"] or "note") != (type_ or "note"):
+        return False
+    if (row["title"] or None) != (title or None):
+        return False
+    fm_json = json.dumps(frontmatter, sort_keys=True, ensure_ascii=False) if frontmatter else None
+    if (row["frontmatter"] or None) != fm_json:
+        return False
+    want_tags = sorted({t for t in ((x or "").strip().lower() for x in (tags or [])) if t})
+    if want_tags != pages.tags_for(conn, row["id"]):
+        return False
+    want_links = sorted(set(coerce_list(links)))
+    have_fm_links = sorted({r["dst_slug"] for r in conn.execute(
+        "SELECT dst_slug FROM links WHERE src_page_id = ? AND via LIKE '%frontmatter%'",
+        (row["id"],))})
+    if want_links != have_fm_links:
+        return False
+    if updated is not None and row["updated"] and str(updated) > str(row["updated"]):
+        return False
+    return True
+
+
+
 def import_dir(conn, root, allowed=None, dry_run: bool = False,
                max_file_bytes: int | None = None,
                created_aliases=(), updated_aliases=()) -> dict:
@@ -158,6 +197,7 @@ def import_dir(conn, root, allowed=None, dry_run: bool = False,
     root_r = root.resolve()  # canonicalize once; everything derived is checked against THIS
     files = sorted(p for p in root_r.rglob("*.md"))
     imported = 0
+    unchanged = 0
     errors = []
     frontmatter = []
     invalid = []
@@ -189,6 +229,15 @@ def import_dir(conn, root, allowed=None, dry_run: bool = False,
         text = p_r.read_text(encoding="utf-8")
         meta, body = parse_frontmatter(text)
         part = split_meta(meta, created_aliases, updated_aliases)
+        row = pages.get_page(conn, slug, include_deleted=True)
+        if row is not None and _incoming_unchanged(
+                conn, row, body=body, type_=part["type"], title=part["title"],
+                updated=part["updated"], tags=part["tags"],
+                links=coerce_list(part["links"]), frontmatter=part["frontmatter"]):
+            unchanged += 1
+            if part["frontmatter"]:
+                frontmatter.append({"file": rel.as_posix(), "keys": sorted(part["frontmatter"])})
+            continue
         lr = {}
         pages.upsert_page(conn, slug, body, commit=False,
                           type=part["type"], title=part["title"],
@@ -201,7 +250,8 @@ def import_dir(conn, root, allowed=None, dry_run: bool = False,
             invalid.append({"file": rel.as_posix(), "targets": lr["invalid_links"]})
         imported += 1
     conn.commit()  # one atomic transaction for the whole batch
-    res = {"imported": imported, "skipped": len(errors), "errors": errors}
+    res = {"imported": imported, "unchanged": unchanged,
+           "skipped": len(errors), "errors": errors}
     if frontmatter:
         res["frontmatter"] = frontmatter  # per-file remainder preserved (v4, ratified 2026-08-31)
     if invalid:
