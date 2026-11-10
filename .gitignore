@@ -8,6 +8,7 @@ __pycache__/
 data/
 .pytest_cache/
 .ruff_cache/
+.pytest_last.log
 
 # Secrets — NEVER commit real keys
 .env
